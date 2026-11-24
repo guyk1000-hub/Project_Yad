@@ -1,228 +1,143 @@
-# Handoff — Project Yad phone app (state on 2026-11-15, evening)
+# Handoff — Project Yad phone app (state on 2026-11-24)
 
-## What this is
+Read this first, then `REPORT_NOTES.md` (all results and the decisions log). `DESIGN.md` and
+`FINDINGS.md` are background from the first weeks.
 
-EMG gesture control of a Haifa3D prosthetic hand. A MindRove armband (8 channels, 500 Hz, WiFi)
-→ Android app on a Galaxy S23 FE → hand over BLE. It replaced a Raspberry Pi 5 version, which
-is no longer part of the project (`files_for_pi/` and `training_data/` are kept only as reference).
-Owners: Guy Katabi and Tomer Ohayon. Repo: github.com/guyk1000-hub/Project_Yad, branch **`phone-app`**.
+## 1. What this is
 
-## Ground rules from the user
+EMG gesture control of a prosthetic hand. A **MindRove armband** (8 channels, 500 Hz, over its own
+WiFi) streams to an **Android app on a Samsung Galaxy S23 FE**, which recognises the gesture and
+drives the hand over Bluetooth LE. The app has replaced an earlier Raspberry Pi 5 version, which is
+no longer part of the project (`files_for_pi/`, `training_data/` are kept only as reference).
 
-- **Never push without explicit approval**, every time. The tool permission for `git push` may be
-  denied even after approval in chat; then the user pushes themselves.
-- Commit as **Guy Katabi <guyk1000@gmail.com>** (set in the repo's local git config). Never an amazon.com identity.
-- Hardware time is scarce; re-recording costs 30+ min. Verify offline first (golden vectors,
-  replays, check files) and batch hardware sessions with step-by-step instructions.
-- Keep **`files_for_phone/REPORT_NOTES.md`** updated after each milestone/experiment (for the
-  final report, styled like the user's Fill-Harmonic report: goal, motivation, method, experiments with tables, ethics).
+- Owners: **Guy Katabi** and **Tomer Ohayon** (both use the app; Tomer is the main test user).
+- Repo: github.com/guyk1000-hub/Project_Yad, branch **`phone-app`** (all phone work). `main` is
+  the old Pi state (last commit Apr 2026); the user wants it **left as it is** (no merge).
+- All phone code is in `files_for_phone/`. Latest commit `75cdfc2` (0.10.0), pushed by the user.
 
-## Where to read
+## 2. Rules from the users (all still in force)
 
-| File | What |
+| Rule | Detail |
 |---|---|
-| `files_for_phone/DESIGN.md` | Architecture, milestones M0–M5, security notes |
-| `files_for_phone/FINDINGS.md` | Why live accuracy was poor (session A) and the evidence |
-| `files_for_phone/REPORT_NOTES.md` | Running report notes, all result tables, decisions log |
-| `files_for_phone/tools/README.md` | PC tools (pinned Python 3.10 venv) |
-| `files_for_phone/android/README.md` | Build and test the app |
+| Never push without explicit OK | Every time. The tool permission denies `git push` anyway: the user pushes (`git push origin phone-app`). |
+| Git identity | Commit as **Guy Katabi <guyk1000@gmail.com>** (the repo's local config). Never an amazon.com identity. |
+| Phone only | Verification happens **on the phone** (guided check, on-screen numbers). No PC analysis of sessions; the user allowed one exception when asked (Guy's finger session). Unit tests in the build are fine. |
+| Keep the CNN | The frozen NaviFlame CNN is the project's concept. No feature-based replacement. Latency is improved in the decision rule. |
+| Hands as they are | Neither hand's firmware/config is ours to change. The new hand's private repo is **read-only** reference. |
+| Never mix people | A model is built only from that person's data. |
+| Lineages | A new full recording starts a new model from that recording alone; a calibration builds on a **chosen** model (its recordings + the calibration, same gestures). No model builds on one with a different gesture set. |
+| Names required | Every new model gets a name; if empty, ask after recording. |
+| Two views | The **user view** (default, for anyone) and the **engineering view** (everything, one tap away). |
+| Report notes | Keep `REPORT_NOTES.md` updated after each feature/experiment (for the final report). |
+| Hardware time | Give step-by-step instructions that end with what to read off the phone. |
 
-## State
+## 3. Current app: 0.10.0 (`~/ProjectYad-0.10.0.apk`)
 
-- **Branch `phone-app`:** M0–M5b and model names, pushed at the end of 15 Nov (if the push failed, the user pushes).
-- **Tomer works:** the first model trained from zero on the phone (one 3-min recording) scored
-  **100%** on the guided check right after (REPORT_NOTES.md, E-phone). The user is happy with it.
-  On data from 30–80 min earlier it scored 76–89%: the signal drifts, so a later calibration adds
-  recordings. Guy was skipped for now (the user's call).
-- **APK `~/ProjectYad-0.6.1.apk`:** like 0.6.0 (Record / Quick calibration → train from zero on all of
-  the user's phone recordings; import/delete recordings; every model exported to Downloads as JSON),
-  plus an optional **name for the new model**: saved as `<user>-<label>@yyyyMMdd_HHmmss`, shown as
-  "tomer · label · 15/11 18:40" (`core/ModelNames.kt`). The time keeps names unique; saving never
-  overwrites. 0.6.1 is not yet on the phone.
-- Session files: `tools/out/checks/` (git-ignored: personal data).
+Build: `cd files_for_phone/android && ./gradlew :core:test :app:assembleDebug`
+(JAVA_HOME = `~/.local/share/mise/installs/java/corretto-21.0.13.0.11`). Copy the APK to
+`~/ProjectYad-<version>.apk` for the user. No emulator here (no KVM): screens are never seen by
+us; ask the user for screenshots.
 
-## New hand version (from 22 Nov; the user will give directions)
+### Pipeline (unchanged since the Pi, verified bit-exact against it)
+Armband UDP (WUA2 packets, own decoder) → filters (4.5 Hz HP, 50 Hz notch, 100 Hz LP) →
+200 ms windows → **NaviFlame CNN** (TFLite, frozen, 1024 features; engine: 4 threads, no
+XNNPACK, ~95 ms) + 2 scalars (asym, mag) → per-person **MLP head** (32→16, tanh) → decision rule →
+hand command.
 
-The user has a new version of the hand. The app is ready for a second driver:
-- `core/Hand.kt`: `HandCommand` (OPEN, CLOSE, LEFT, RIGHT) is protocol-neutral. The v1 bytes live
-  in `Haifa3dProtocol.encode`, still matched by the golden test against `files_for_pi/protocol.py`.
-- `app/hand/HandDriver.kt`: interface (label, state, connect, disconnect, send). `Haifa3dBleHand`
-  is the v1 driver. The ViewModel only knows `HandDriver`: a new hand = a new class, plus picking
-  it in the app.
+### Decision rules (Sensitivity / Settings)
+- **Groups** ("Steady"): average N windows, one decision per group. The users ran with N = 4.
+- **Fast**: decide after every window when the last N agree (each ≥ threshold); optional 100 ms
+  overlapping windows; a switch guard (one more window to go straight between two moving
+  gestures); commands only on change. `core/Decision.kt` `AgreeDecisionPolicy`.
+  User feedback: "seems to work so far". The guided check shows the **reaction time**.
 
-**What the private repo says (Haifa3D/Hand-Controller-System, `main` as a zip, 22 Nov; unpacked
-in `~/ext/haifa3d/private/`, outside this repo; NOT yet confirmed against the real hand):**
-- Controller v2.0 (ESP32, PlatformIO, NimBLE). Everything is set by a JSON config on the hand
-  (`data/default_hand_configuration.json` = 4 DC fingers + wrist; `Hand2_configuration.json` = servo
-  fingers: index, middle, ring on; pinky and wrist off).
-- Reversed roles vs v1: the **hand is the BLE central**. It connects out to "sensors" (peripherals,
-  by a fixed MAC from the config) and to a "manager" (a phone app acting as a peripheral, found by
-  scanning for its advertised service UUID). No `e0198000…` services.
-- **Manager route (the likely one for our app):** the phone runs a GATT server advertising service
-  `0000abcd-0000-1000-8000-00805f9b34fb` (Hand2 config) with a notify characteristic
-  `0000dcba-…`. The hand subscribes. Byte 0 = command (`defines.h` enum): 0 STOP, 1 FORWARD,
-  2 BACKWARD, 3 CLOCKWISE (= FORWARD), 4 COUNTER_CLOCKWISE (= BACKWARD), 5 STEP, 6 POSITION
-  [motor index+1, target %], 7 CALIBRATE, 8 VELOCITY [_, speed]. They act on all servo motors
-  (`managerInterface.cpp`); no separate wrist command seen. A security passkey = `technicianCode`
-  in the config (2025 / 2026) may be required. The manager must be `"status": "on"` in the hand's config.
-- The bundled official manager APK (`Manager Application/APK/app-release.apk`) uses the same
-  `0000abcd` / `0000dcba` IDs and `openGattServer`, so it is a peripheral.
-- Sensor route: needs the phone's fixed MAC in the config. Android randomises its BLE address,
-  so it's a poor fit unless the firmware changes.
+### Training (all on the phone, from zero)
+- Recording: guided prompts; saved in `files/recordings/<person>/rec_<person>_<time>.bin` + a copy
+  in Downloads. Windows: 200 ms every 100 ms, inside one gesture, skipping the first 1 s after each cue.
+- Features are cached per recording (`.feat`), then the MLP is trained (L-BFGS, 300 it).
+- **Lineages** (`core/ModelLineage.kt`, `models/<name>.lineage.json`): exactly which recordings a
+  model uses. A bundled PC model's lineage = that person's PC recording (`train_<person>.bin`,
+  bundled, weighted as in M5). Older phone models: lineage read from their note.
+- Names: `<person>-<label>@yyyyMMdd_HHmmss` (`core/ModelNames.kt`); never overwritten.
+- Gesture sets: BASIC (REST, CLOSE, OPEN, RIGHT, LEFT) or FINGERS (+ POINT, PEACE).
 
-**0.7.0 (22 Nov, `~/ProjectYad-0.7.0.apk`, NOT yet tested with either hand):** a hand picker in the
-app (old v1 / new v2, remembered). Commands per hand come from `core/Hand.kt` `HandModel`.
-`app/hand/HandControllerV2Hand.kt` is the phone as the v2 "manager": a GATT server plus
-advertising `0000abcd…`, notifications on `0000dcba…`, bytes `[cmd, 0, value]`. A speed slider
-(VELOCITY) is sent on change and on connect. STOP also sends the hand's STOP. Unsupported
-commands are logged, not sent. Needs BLUETOOTH_ADVERTISE.
-**0.7.1 (`~/ProjectYad-0.7.1.apk`, untested):** a new-hand panel (`ui/NewHandPanel.kt`) with every
-function of their manager app that the hand runs: whole-hand buttons, speed, a position per finger
-(`[6, finger, %]`), and presets (`core/HandPresets.kt`, stored in prefs, import/export JSON).
-Placeholders for what the hand ignores. Their APK was read with `dexdump`; details in REPORT_NOTES.
-**0.7.2 (`~/ProjectYad-0.7.2.apk`, untested):** the old-hand panel (`ui/OldHandPanel.kt`) with all of
-the Haifa3D app's functions: live hold-to-move, an action builder, 12 presets on the hand
-(read/edit/save/run), configuration values + resets, battery (driver: `Haifa3dBleHand`; encoding:
-`core/Hand.kt` `Haifa3dProtocol`).
-**The current UI is the ENGINEERING view.** The user plans a separate, easy end-user view later.
-**0.8.0 (`~/ProjectYad-0.8.0.apk`, untested): Fast mode** (Sensitivity → Decision rule: Groups / Fast).
-`core/Decision.kt` `AgreeDecisionPolicy`; overlapping windows via `Windower(hop)`; the guided
-check shows the reaction time. The CNN engine default is 4 threads without XNNPACK.
-**User rules (22 Nov):** keep the CNN; no PC-side verification any more (phone only); hands as they are.
-**0.9.0 (`~/ProjectYad-0.9.0.apk`, untested):** POINT/PEACE + gesture sets (`core/Hand.kt`
-`GestureSet`), proportional wrist (`core/ProportionalWrist.kt`, old hand), and a USER VIEW
-(`ui/UserApp.kt`: welcome + people, Home/Train/Hand/Settings, full-screen guided prompts). People
-added on the phone have no bundled model (`ModelCatalog.people/addPerson/modelFor`). The engineering
-view is behind Settings → "Open the engineering view".
-**0.10.0 (`~/ProjectYad-0.10.0.apk`, untested): model lineages** (`core/ModelLineage.kt`, stored as
-`models/<name>.lineage.json`). A full recording = a new model from that recording alone; Quick
-calibration = the chosen model's lineage + the new recording (same gestures); a bundled PC model's
-lineage = its PC recording (`train_<person>.bin`). Never another person's data (checked). The name
-is required (asked after recording if empty). Home shows the model in use and what it's built from.
+### People
+Bundled people (`tomer`, `guy`, with their PC models) + anyone added on the phone (a folder in
+`files/recordings/`). Bundled variants (`tomer_long`, `tomer_250`) only in the engineering view.
 
-**Rule (from the user, 22 Nov): the private repo and the hand's firmware/config are NOT ours to
-change.** Use the hand as it is; report hardware or firmware limits to its maintainers. So, for
-now: open/close (+ step, per-finger position, speed, calibrate, stop) on the motors that are on
-in its config. No wrist. Our side is only the phone app as the manager.
+### Hands (picked in the app, remembered)
+| | Old hand (Haifa3D v1) | New hand (Hand-Controller-System v2) |
+|---|---|---|
+| Link | phone = BLE central, writes "direct execute" `e0198000…` | **hand = central**; phone = "manager" peripheral advertising `0000abcd…`, notify `0000dcba…` |
+| Driver | `app/hand/Haifa3dBleHand.kt` | `app/hand/HandControllerV2Hand.kt` |
+| Encoding | `core/Hand.kt` `Haifa3dProtocol` (actions = movements; golden test vs `protocol.py`) | `HandControllerV2Protocol` (`[cmd, arg, value]`, enum from `defines.h`) |
+| Panel | `ui/OldHandPanel.kt`: open/close, wrist L/R, POINT/PEACE, hold-to-move live control, action builder, 12 presets on the hand, config values + resets, battery, wrist follows effort | `ui/NewHandPanel.kt`: open/close, POINT/PEACE, stop, close a bit, calibrate, speed, a slider per finger, 8 presets (JSON import/export), placeholders for what the hand ignores |
+| Limits | — | no wrist, no thumb; pinky off in its config; **boots only on USB power** (hangs on battery); found by the hand, never in scans: turn the hand on after "waiting for the hand" |
 
-**What we found with the real hand (22 Nov):**
-- It runs this v2 code. It never shows up in BLE scans, because it only scans for the manager.
-- On battery power it hung at startup (red RGB LED + steady blue LED = stuck in setup, or halt()
-  after a calibration failure). Powered from a PC's USB-C, it booted, blinked, and the repo's
-  manager APK ("Android Hand Commander": start the server, then power the hand) moved it with
-  FORWARD (close) / BACKWARD (open). The user said it works "terribly".
-- The hardware: ONE M5 4EncoderMotor board with 4 finger motors plugged in (labelled 1–4); the
-  ESP32 sits on a carrier board connected to it. A thumb lead "T" is disconnected. The hand has a
-  physical wrist, but it isn't connected anywhere.
-- The repo's Hand2 config has the pinky (slot 3) OFF, so the 4th motor never moves, and the wrist
-  ("turn") on a second module M5b (0x25, off, slot -1 placeholder). A wrist or motorised thumb
-  would need a second M5 board + config + a firmware change (the manager's CLOCKWISE /
-  COUNTER_CLOCKWISE currently move all fingers). (Not ours to change.)
+- POINT/PEACE are **absolute poses** (same result from open or closed). Old hand: assumes
+  Finger 1 = index (**not verified**).
+- **Wrist follows effort** (old hand only, `core/ProportionalWrist.kt`): while LEFT/RIGHT holds,
+  a wrist step per decision; length = effort / the person's typical LEFT/RIGHT magnitude (median
+  over their recordings, else a live median): typical → half speed, ≥1.5× → continuous, <0.65× →
+  minimum; sensitivity ×0.5–2.
+- The user view shows a **simulated hand** (pose + wrist bar, "Straighten" resets) when no
+  hand is connected.
 
-To verify with the hand: (1) does their manager APK control it; (2) nRF Connect scan: the
-hand probably doesn't advertise at all in v2; (3) which motors/config the hand has.
+### User view (`ui/UserApp.kt`)
+Welcome (pick / add a person) → tabs: **Home** (model in use + Change; 3 steps armband → gestures
+→ hand; live card with gesture, confidence, big STOP, simulated hand), **Train** (model name;
+quick calibration with "Calibrate: <model> Choose…"; new model = full recording with the finger
+switch; check with a plain result + reaction time; full-screen prompts; name dialog after
+recording), **Hand** (picker, connect, the hand's panel), **Settings** (Steady/Fast, how sure,
+wrist follows effort, engineering view).
 
-To learn about the new hand: its name/version, and whether it's still BLE with the same
-"direct execute" characteristic or a different protocol (docs, the maker's app, or firmware
-source). Also its BLE name/address, pairing, and whether it offers more motions (fingers,
-grips, speed, presets: the v1 had preset/trigger/config services, see protocol.py). If nothing is
-documented: add a small BLE explorer screen (scan, list services/characteristics, write test
-bytes) and discover it with the hand in front of us.
+## 4. What is verified on hardware vs not
 
-## Next steps
+| Verified | Not yet verified |
+|---|---|
+| Armband → phone, 500 S/s; phone = Pi computation | 0.10.0 lineages / calibrate-a-chosen-model / name dialog (the users were about to use it) |
+| Training from zero on the phone (Tomer **100%** right after recording) | The new hand driven by **our** app (only their manager APK was seen moving it) |
+| Short calibration keeps Tomer accurate a week later (user: "worked perfect") | Old-hand panel extras (presets, config, live control, wrist follows effort) |
+| Fast mode "seems to work so far" | Old hand: Finger 1 = index for POINT/PEACE |
+| User view in daily use (people, models list, deleting models) | Reaction-time numbers for Groups vs Fast (table in REPORT_NOTES M6 to fill) |
+| Guy 7 gestures: **32% / 58%**, caused by electrode contact (ch 7–8) during POINT/PEACE | |
 
-Hardware, whenever there's time: install 0.6.1. Tomer does a **Quick calibration** (1 min,
-optionally named) and a guided check. Guy does a full **Record** (3 min), then a guided check. Ask
-for the `rec_*.bin`, the check files and the `yad_model_*.json`, plus the training time.
+## 5. Where things stand (24 Nov)
 
-The user's goals for the next sessions (given 15 Nov): **lower latency to an accurate reading, a
-more robust system, better UI/UX.** The plan below was proposed at the end of 15 Nov and still
-needs the user's OK.
+- Guy: all his phone models were deleted (recordings kept). Plan in progress: a new **5-gesture**
+  full recording (+ calibration), then a new **7-gesture** recording, armband snug (ch 7–8 contact).
+  With 0.10.0 these are separate lineages. Remind them: start with **New model (full
+  recording)**, not Quick calibration (that would calibrate the bundled PC model `guy`).
+- Tomer: working models from 15 Nov and later.
 
-### 0. Measuring stick: DONE (`tools/bench.py`, 15 Nov), first results in REPORT_NOTES E-latency
+## 6. Open items / proposals waiting for the user
 
-- **Best so far:** classic TD features (no CNN) + "3 agree, every 200 ms, ≥ 0.7". Median latency
-  1.0 s vs 1.8 s today, 0 wrong moves, 100% accuracy, on Tomer's 8 files.
-- **Next on the bench:**
-  - rules with a dwell or hysteresis, or a stricter threshold for leaving REST (half the wrong
-    moves are transitions);
-  - training on onset windows too;
-  - a 100 ms window for TD;
-  - Guy's data.
-- **Then on the phone:** TD features in Kotlin with golden tests (bench.td_features is the
-  reference), the rule as a new DecisionPolicy, and a sliding hop.
+1. **Contact check** (proposed after Guy's session, not built): warn during recording when a
+   channel jumps far above the others or spikes ("channel 8 lost contact: tighten the armband"),
+   leave those windows out of training, and live per-channel bars on Home step 1.
+2. **Wrist-follows-effort questions** (asked, unanswered): speed vs angle; an explicit gentle/strong
+   calibration; a dead zone; separate left/right baselines.
+3. **Other open questions:** calibrations create new models — update instead / clean old ones?;
+   open newest vs last-used model; user-chosen gesture → action mapping (e.g. PEACE → a preset);
+   remember last person; work with the screen off (foreground service); Hebrew UI.
+4. Fill the **M6 table** (Groups 4 vs Fast 3 @200 vs Fast 3 @100: accuracy + median reaction).
+5. Confirm old hand Finger 1 = index.
+6. Ideas from earlier (not requested now): data augmentation for armband shift; "that was wrong"
+   correction logging; auto-reconnect; vibration/sound cues during recording.
 
-### 0 (original plan text)
+## 7. Files and environment
 
-`tools/bench.py`: replays every labelled phone recording (`rec_*`, `yad_calib_*`, `yad_check_*`
-in `tools/out/checks/`) through a pipeline configuration and reports, per gesture:
-- **accuracy**;
-- **latency**: from gesture onset to the first correct command;
-- **wrong commands per minute**: false moves are the safety cost of speed.
-
-Validation is always across recordings: train on some, test on another. Every idea below is scored
-this way before it reaches the phone.
-
-### 1. Latency (biggest lever: the decision rule, not the CNN)
-
-Today: 200 ms windows, non-overlapping, 6 averaged, threshold 0.7. That gives one decision per
-1.2 s, and a gesture change often costs 1.2–2.4 s.
-- **Sliding windows:** a new 200 ms window every 50–100 ms, instead of every 200 ms.
-- **A faster decision rule:** e.g. "k consecutive windows agree with p > θ", with hysteresis.
-  Tune k and θ on the bench: the target is ~300–500 ms with no more wrong commands than today.
-- **CNN speed** (94.9 ms/window; a 50 ms hop needs < 50 ms):
-  - make no-XNNPACK × 4 threads the default engine;
-  - run 2 interpreters in parallel;
-  - try int8 / dynamic-range quantization, checking accuracy on the bench;
-  - try features from an earlier CNN layer.
-- **Alternative: no CNN.** Classic EMG features (MAV, RMS, WL, ZC, SSC per channel) feeding the
-  same MLP take microseconds, and work with 100 ms windows. Now that training is per user on phone
-  data, they may match the CNN. Compare on the bench.
-- **Measure the real chain on the phone:** packet arrival → window → decision → BLE write done.
-  Add timestamps and show them in Stats.
-
-### 2. Robustness
-
-- **Drift:** keep adding short calibrations (already possible). Try weighting the newest
-  recordings higher, or keeping only the last N.
-- **Augmentation when training:** rotate channels ±1 (armband shift), scale gain ±20%, add noise.
-  This makes models tolerant of placement; check it on the bench.
-- **LEFT ↔ RIGHT confusion:** more data for those two, or pick more distinct gestures.
-- **Signal-quality guard:**
-  - flag a flat, saturated or noisy channel, packet loss, or low battery (battery is in WUA2 byte 72);
-  - pause commands while the signal is bad.
-- **Keep the app alive:**
-  - run as an Android foreground service, so the screen can be off;
-  - reconnect to the armband and the hand automatically;
-  - train in the background with a notification.
-- **Learn from mistakes:** a "that was wrong" button logs the window; it becomes training data.
-
-### 3. UI/UX (the user said "improve as we go")
-
-- Sketch, one screen in order: **Person → Armband (✓ 500/s) → Train (Record / Quick
-  calibration) → Check → Use** (big gesture display, big STOP, hand switch, manual buttons).
-  Everything else goes under a closed "Advanced" section.
-- Profiles for new people without a bundled PC model. A model manager: rename, delete, see what
-  each model was trained on.
-- Recording prompts that don't need eyes on the screen: vibration or sound at each phase change,
-  and a big countdown.
-- Show training progress with a time estimate.
-- The bundled `train_*.bin` (18 MB in the APK) are no longer used by the app: drop them from the APK.
-
-### Suggested order
-
-bench → sliding window + decision rule (on the bench, then a short hardware check) → CNN engine
-default and quantization → robustness items → UI pass.
-
-## Environment (this dev machine)
-
-- Repo: `/home/guyka/.workspace/Project_Yad`. Python tools venv: `files_for_phone/tools/.venv`
-  (Python 3.10.11, TF 2.12, sklearn 1.7.2, numpy 1.23.5). The Xeon here breaks numpy 1.23.5's
-  OpenBLAS; `tools/_env.py` forces a safe kernel — import it before numpy.
-- Android: SDK `~/Android/Sdk`, JDK `~/.local/share/mise/installs/java/corretto-21.0.13.0.11`,
-  `cd files_for_phone/android && ./gradlew :core:test :app:assembleDebug`. No emulator (no KVM):
-  on-device checks only on the user's phone.
-- Not in git, regenerate with the tools: `models/feature_extractor.tflite` (`export_cnn.py`, ~25 min),
-  `models/train_*.bin` (`export_train_features.py`). Check files from 14 Nov: `tools/out/checks/`.
-- Known risks: the armband WiFi uses MindRove's default password; the hand accepts BLE commands
-  from any device; the Pi's own `.git` is corrupted (irrelevant now).
+- **Session files** from the phone (recordings, checks, model JSONs) are in
+  `files_for_phone/tools/out/checks/` (git-ignored: personal data). Chat attachments do **not**
+  arrive as files: the user copies files to `/home/guyka/` (next to the APKs) or into that folder.
+  (`find -xdev /` misses `/home/guyka`: search there directly.)
+- **New hand's private repo** (Haifa3D/Hand-Controller-System, from a zip): `~/ext/haifa3d/private/`.
+  Public Haifa3D repos (old hand protocol, `Protocol.md`): `~/ext/haifa3d/haifa3d-hand-app`,
+  `hand-electronic-design`. Never modify; never copy into this repo.
+- PC tools (`files_for_phone/tools/`, venv `.venv`, Python 3.10.11, TF 2.12, numpy 1.23.5):
+  `_env.py` must be imported before numpy (this Xeon breaks OpenBLAS). `analyze_check.py`,
+  `bench.py`, exporters. Not in git: `models/feature_extractor.tflite` (`export_cnn.py`),
+  `models/train_*.bin` (`export_train_features.py`) — both are needed for the APK build.
+- Android SDK `~/Android/Sdk`; Gradle wrapper in `files_for_phone/android`.
+- Known risks: the armband WiFi uses MindRove's default password; both hands accept BLE commands
+  from any device; the new hand's manager protocol has no authentication of its own.
