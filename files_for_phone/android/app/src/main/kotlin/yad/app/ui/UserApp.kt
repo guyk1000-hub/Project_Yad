@@ -202,18 +202,26 @@ private fun HomeTab(s: UiState, vm: InferenceViewModel, onChangePerson: () -> Un
             else -> "Put the armband on your forearm and switch it on. Connect this phone to the armband's WiFi, then tap Connect."
         },
     ) {
+        if (receiving) ChannelBars(s)
         if (armbandLive) OutlinedButton(onClick = vm::stopRun) { Text("Disconnect") }
         else Button(onClick = { connectArmband(s, vm) }) { Text("Connect") }
     }
 
+    val original = isOriginalModel(s)
     Step(
         2, "Your gestures",
         if (s.model != null) StepState.DONE else StepState.TODO,
-        if (s.model != null) "Ready. Just put the armband on? A 1-minute calibration of this model makes it more accurate."
-        else "The phone doesn't know your gestures yet. Record them once: about 3 minutes.",
+        when {
+            original -> "Using your original model from the PC recording. A new model recorded on this phone works much better: about 3 minutes."
+            s.model != null -> "Ready. Just put the armband on? A 1-minute calibration of this model makes it more accurate."
+            else -> "The phone doesn't know your gestures yet. Record them once: about 3 minutes."
+        },
     ) {
-        if (s.model != null) OutlinedButton(onClick = onTrain) { Text("Calibrate (1 min)") }
-        else Button(onClick = onTrain) { Text("Record my gestures") }
+        when {
+            original -> Button(onClick = onTrain) { Text("Record a new model") }
+            s.model != null -> OutlinedButton(onClick = onTrain) { Text("Calibrate (1 min)") }
+            else -> Button(onClick = onTrain) { Text("Record my gestures") }
+        }
     }
     if (choosingModel) ModelChooser(s, vm, onDone = { choosingModel = false })
 
@@ -331,12 +339,14 @@ private fun TrainTab(s: UiState, vm: InferenceViewModel, onHome: () -> Unit) {
         supportingText = { Text("Each recording or calibration makes a new model; your other models stay. Left empty? You'll be asked after recording.") },
     )
 
-    if (s.model != null) {
+    val calibration = @Composable {
+      if (s.model != null) {
         var target by rememberSaveable(s.model) { mutableStateOf(s.model) }
         var choosing by remember { mutableStateOf(false) }
         ActionCard(
             "Quick calibration", "1 minute",
-            "Hold each gesture for 10 seconds, once. The new model builds on the one you choose: its recordings plus this one, with the same gestures.",
+            "Hold each gesture for 10 seconds, once. The new model builds on the one you choose: its recordings plus this one, with the same gestures." +
+                if (isOriginalModel(s, target)) "\nThis one is the original PC model: a new model is usually better." else "",
             "Start calibration", live,
             extra = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -348,20 +358,25 @@ private fun TrainTab(s: UiState, vm: InferenceViewModel, onHome: () -> Unit) {
         ) { vm.startCalibration(target) }
         if (choosing) ModelChooser(s, vm, onDone = { choosing = false }, title = "Which model to calibrate?", selected = target,
             onPick = { target = it }, allowDelete = false)
+      }
     }
 
-    var fingers by rememberSaveable { mutableStateOf(s.recordGestures == GestureSet.FINGERS) }
-    ActionCard(
-        if (s.model == null) "Record your gestures" else "New model (full recording)", "about 3 minutes",
-        "Hold each gesture for 10 seconds, three rounds, with short breaks. This starts a new model from this recording alone.",
-        "Start recording", live,
-        extra = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Switch(checked = fingers, onCheckedChange = { fingers = it; vm.setRecordGestures(if (it) GestureSet.FINGERS else GestureSet.BASIC) })
-                Text(if (fingers) "With finger gestures (point, peace sign)" else "Hand gestures only (fist, open, wrist)", style = MaterialTheme.typography.bodyMedium)
-            }
-        },
-    ) { vm.startNewModelRecording() }
+    val newModel = @Composable {
+        var fingers by rememberSaveable { mutableStateOf(s.recordGestures == GestureSet.FINGERS) }
+        ActionCard(
+            if (s.model == null) "Record your gestures" else "New model (full recording)", "about 3 minutes",
+            "Hold each gesture for 10 seconds, three rounds, with short breaks. This starts a new model from this recording alone.",
+            "Start recording", live,
+            extra = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Switch(checked = fingers, onCheckedChange = { fingers = it; vm.setRecordGestures(if (it) GestureSet.FINGERS else GestureSet.BASIC) })
+                    Text(if (fingers) "With finger gestures (point, peace sign)" else "Hand gestures only (fist, open, wrist)", style = MaterialTheme.typography.bodyMedium)
+                }
+            },
+        ) { vm.startNewModelRecording() }
+    }
+    // With only the original PC model, a new recording comes first: calibrating would build on the old PC data.
+    if (isOriginalModel(s)) { newModel(); calibration() } else { calibration(); newModel() }
 
     ActionCard(
         "Check how well it works", "35 seconds",
@@ -392,11 +407,15 @@ private fun TrainingProgress(s: UiState) {
     val status = s.trainingStatus ?: return
     val pct = Regex("(\\d+)%").find(status)?.groupValues?.get(1)?.toIntOrNull()
     val done = status.startsWith("✓")
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = if (done) Connected.copy(alpha = 0.2f) else MaterialTheme.colorScheme.secondaryContainer)) {
+    val failed = status.startsWith("Training failed")
+    val color = when { done -> Connected.copy(alpha = 0.2f); failed -> Danger.copy(alpha = 0.18f); else -> MaterialTheme.colorScheme.secondaryContainer }
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = color)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (done) "Learned your gestures" else "Learning your gestures…", fontWeight = FontWeight.Bold)
-            if (!done && pct != null) LinearProgressIndicator(progress = { pct / 100f }, modifier = Modifier.fillMaxWidth())
-            Text(if (done) "Saved as a new version. Run a check to see how well it works." else status, style = MaterialTheme.typography.bodySmall)
+            Text(when { done -> "Learned your gestures"; failed -> "Couldn't learn the gestures"; else -> "Learning your gestures…" }, fontWeight = FontWeight.Bold)
+            if (!done && !failed && pct != null) LinearProgressIndicator(progress = { pct / 100f }, modifier = Modifier.fillMaxWidth())
+            Text(if (done) "Saved as a new version. Once the armband is connected again, run a check to see how well it works." else status,
+                style = MaterialTheme.typography.bodySmall)
+            if (done && s.contactNote.isNotEmpty()) Text("⚠ ${s.contactNote}", style = MaterialTheme.typography.bodySmall, color = Waiting)
         }
     }
 }
@@ -434,6 +453,7 @@ private fun GuidedOverlay(s: UiState, vm: InferenceViewModel) {
             if (g != null && " (take" in s.checkTitle) Text(s.checkTitle.substringAfter(g.name).trim(' ', '(', ')'), style = MaterialTheme.typography.bodyLarge)
             Text("${s.checkSecondsLeft}", fontSize = 64.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
             Text(if (g == null) "Get ready…" else "Hold it until the count reaches 0", style = MaterialTheme.typography.bodyLarge)
+            ContactWarning(s, recording = s.checkIsRecording)
             Spacer(Modifier.weight(1f))
             OutlinedButton(onClick = vm::cancelGuided, Modifier.fillMaxWidth()) { Text("Cancel") }
         }
@@ -624,5 +644,43 @@ private fun ModelInUseCard(s: UiState, onChange: () -> Unit) {
             }
             if (personModels(s).isNotEmpty()) OutlinedButton(onClick = onChange) { Text("Change") }
         }
+    }
+}
+
+/** The model in use (or [name]) is a bundled one made from the PC recording, not on this phone. */
+private fun isOriginalModel(s: UiState, name: String? = s.model) = name != null && '@' !in name
+
+/** Shown while an electrode has lasting bad contact (ContactCheck). */
+@Composable
+private fun ContactWarning(s: UiState, recording: Boolean) {
+    if (s.badContact.isEmpty()) return
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Danger.copy(alpha = 0.18f))) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("⚠ ${yad.core.ContactCheck.describe(s.badContact).replaceFirstChar { it.uppercase() }} lost contact", fontWeight = FontWeight.Bold, color = Danger)
+            Text("Tighten the armband so every electrode touches the skin." +
+                if (recording) " These moments are left out of training." else "", style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+/** Live level of each armband channel (log scale); red where the contact is bad. */
+@Composable
+private fun ChannelBars(s: UiState) {
+    val levels = s.quickLevels ?: return
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
+            levels.forEachIndexed { ch, uv ->
+                // 1 µV .. 10,000 µV on a log scale; resting muscle is ~5 µV, a gesture ~20–300 µV.
+                val share = (kotlin.math.log10(uv.coerceAtLeast(1.0)) / 4).toFloat().coerceIn(0.03f, 1f)
+                Column(Modifier.weight(1f).fillMaxSize(), verticalArrangement = Arrangement.Bottom) {
+                    Box(Modifier.fillMaxWidth().fillMaxSize(share).background(
+                        if (ch in s.badContact) Danger else MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp)))
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            levels.indices.forEach { ch -> Text("${ch + 1}", Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall) }
+        }
+        ContactWarning(s, recording = false)
     }
 }

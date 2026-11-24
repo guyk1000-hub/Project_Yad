@@ -28,6 +28,15 @@ class TrainingSet(val features: List<FloatArray>, val labels: IntArray, val weig
     operator fun plus(other: TrainingSet) =
         TrainingSet(features + other.features, labels + other.labels, weights + other.weights)
 
+    /** Only the samples where [keep] is true. */
+    fun select(keep: BooleanArray): TrainingSet {
+        require(keep.size == size) { "mask of ${keep.size} for $size samples" }
+        val idx = indices.filter { keep[it] }
+        return TrainingSet(idx.map { features[it] }, IntArray(idx.size) { labels[idx[it]] }, DoubleArray(idx.size) { weights[idx[it]] })
+    }
+
+    private val indices get() = 0 until size
+
     /** Same data with every weight multiplied by [factor]. */
     fun weighted(factor: Double) = TrainingSet(features, labels, DoubleArray(size) { weights[it] * factor })
 

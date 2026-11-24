@@ -1,4 +1,4 @@
-# Handoff — Project Yad phone app (state on 2026-11-24)
+# Handoff — Project Yad phone app (state on 2026-11-24, 0.10.1)
 
 Read this first, then `REPORT_NOTES.md` (all results and the decisions log). `DESIGN.md` and
 `FINDINGS.md` are background from the first weeks.
@@ -13,7 +13,7 @@ no longer part of the project (`files_for_pi/`, `training_data/` are kept only a
 - Owners: **Guy Katabi** and **Tomer Ohayon** (both use the app; Tomer is the main test user).
 - Repo: github.com/guyk1000-hub/Project_Yad, branch **`phone-app`** (all phone work). `main` is
   the old Pi state (last commit Apr 2026); the user wants it **left as it is** (no merge).
-- All phone code is in `files_for_phone/`. Latest commit `75cdfc2` (0.10.0), pushed by the user.
+- All phone code is in `files_for_phone/`. 0.10.0 (`75cdfc2`) is pushed; 0.10.1 is committed locally, not yet pushed.
 
 ## 2. Rules from the users (all still in force)
 
@@ -31,7 +31,7 @@ no longer part of the project (`files_for_pi/`, `training_data/` are kept only a
 | Report notes | Keep `REPORT_NOTES.md` updated after each feature/experiment (for the final report). |
 | Hardware time | Give step-by-step instructions that end with what to read off the phone. |
 
-## 3. Current app: 0.10.0 (`~/ProjectYad-0.10.0.apk`)
+## 3. Current app: 0.10.1 (`~/ProjectYad-0.10.1.apk`)
 
 Build: `cd files_for_phone/android && ./gradlew :core:test :app:assembleDebug`
 (JAVA_HOME = `~/.local/share/mise/installs/java/corretto-21.0.13.0.11`). Copy the APK to
@@ -50,11 +50,20 @@ hand command.
   overlapping windows; a switch guard (one more window to go straight between two moving
   gestures); commands only on change. `core/Decision.kt` `AgreeDecisionPolicy`.
   User feedback: "seems to work so far". The guided check shows the **reaction time**.
+  Any non-classifier move (button, preset, live control, wrist step) resets the "on change" memory
+  (`CommandGate.handMovedOtherwise`), so the next gesture is always sent.
+
+### Contact check (0.10.1, `core/ContactCheck.kt`)
+A channel has bad contact in a window if its RMS is ≥ 8× the median channel and ≥ 500 µV, or it
+spikes beyond ±20,000 µV. Live: warning on the guided prompt and red bars on Home step 1 (bad in 3
+of the last 5 windows). Training drops bad windows, recomputed from the raw file (the `.feat`
+caches stay complete), and fails if a gesture has none left.
 
 ### Training (all on the phone, from zero)
 - Recording: guided prompts; saved in `files/recordings/<person>/rec_<person>_<time>.bin` + a copy
   in Downloads. Windows: 200 ms every 100 ms, inside one gesture, skipping the first 1 s after each cue.
-- Features are cached per recording (`.feat`), then the MLP is trained (L-BFGS, 300 it).
+- Features are cached per recording (`.feat`), bad-contact windows dropped, then the MLP is trained
+  (L-BFGS, 300 it). After a recording the armband pauses for training and reconnects by itself.
 - **Lineages** (`core/ModelLineage.kt`, `models/<name>.lineage.json`): exactly which recordings a
   model uses. A bundled PC model's lineage = that person's PC recording (`train_<person>.bin`,
   bundled, weighted as in M5). Older phone models: lineage read from their note.
@@ -96,6 +105,7 @@ wrist follows effort, engineering view).
 | Verified | Not yet verified |
 |---|---|
 | Armband → phone, 500 S/s; phone = Pi computation | 0.10.0 lineages / calibrate-a-chosen-model / name dialog (the users were about to use it) |
+| | 0.10.1 contact check (warning, bars, windows left out), auto-reconnect, Fast-mode gate fix |
 | Training from zero on the phone (Tomer **100%** right after recording) | The new hand driven by **our** app (only their manager APK was seen moving it) |
 | Short calibration keeps Tomer accurate a week later (user: "worked perfect") | Old-hand panel extras (presets, config, live control, wrist follows effort) |
 | Fast mode "seems to work so far" | Old hand: Finger 1 = index for POINT/PEACE |
@@ -106,15 +116,14 @@ wrist follows effort, engineering view).
 
 - Guy: all his phone models were deleted (recordings kept). Plan in progress: a new **5-gesture**
   full recording (+ calibration), then a new **7-gesture** recording, armband snug (ch 7–8 contact).
-  With 0.10.0 these are separate lineages. Remind them: start with **New model (full
-  recording)**, not Quick calibration (that would calibrate the bundled PC model `guy`).
+  With 0.10.0 these are separate lineages. 0.10.1 puts **Record a new model** first while `guy`
+  (the bundled PC model) is the only one. Watch the contact warning while recording.
 - Tomer: working models from 15 Nov and later.
 
 ## 6. Open items / proposals waiting for the user
 
-1. **Contact check** (proposed after Guy's session, not built): warn during recording when a
-   channel jumps far above the others or spikes ("channel 8 lost contact: tighten the armband"),
-   leave those windows out of training, and live per-channel bars on Home step 1.
+1. **Contact check**: built in 0.10.1, to verify on hardware (Guy's 7-gesture recording). Open:
+   slow drift (PEACE ch 7) isn't caught; the thresholds may need tuning from what the phone shows.
 2. **Wrist-follows-effort questions** (asked, unanswered): speed vs angle; an explicit gentle/strong
    calibration; a dead zone; separate left/right baselines.
 3. **Other open questions:** calibrations create new models — update instead / clean old ones?;

@@ -15,6 +15,8 @@ class CommandGate(@Volatile var sendOnlyOnChange: Boolean = false) {
     var stopped: Boolean = false
         private set
 
+    /** Volatile: manual commands (other threads) clear it, see [handMovedOtherwise]. */
+    @Volatile
     private var lastClassifierCommand: HandCommand? = null
 
     fun stop() {
@@ -36,5 +38,14 @@ class CommandGate(@Volatile var sendOnlyOnChange: Boolean = false) {
     }
 
     /** Manual buttons bypass the classifier and the stop. */
-    fun manual(command: HandCommand): HandCommand = command
+    fun manual(command: HandCommand): HandCommand = command.also { handMovedOtherwise() }
+
+    /**
+     * The hand was moved by something other than a classifier command (a button, a preset, a wrist
+     * step), so its pose no longer matches the last classifier command: the next one is sent even
+     * if it repeats. Otherwise fist → OPEN button → fist would leave the hand open.
+     */
+    fun handMovedOtherwise() {
+        lastClassifierCommand = null
+    }
 }

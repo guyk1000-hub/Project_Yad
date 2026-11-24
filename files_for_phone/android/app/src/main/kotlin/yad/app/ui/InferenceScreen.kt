@@ -272,6 +272,8 @@ private fun ArmbandSection(
                 Text("waiting for data…", style = MaterialTheme.typography.bodySmall)
             } else {
                 s.levelVerdict?.let { Text(it) }
+                Text(if (s.badContact.isEmpty()) "contact: ✓ every channel" else "contact: ✗ ${yad.core.ContactCheck.describe(s.badContact)} (left out of training)",
+                    color = if (s.badContact.isEmpty()) Color.Unspecified else StopRed)
                 Text("live µV:     " + live.joinToString(" ") { "%5.1f".format(it) }, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
                 Text("recorded µV: " + ref.joinToString(" ") { "%5.1f".format(it) }, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
             }

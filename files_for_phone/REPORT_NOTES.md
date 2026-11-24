@@ -350,6 +350,37 @@ muscle. PEACE: channel 7 worsens take by take (54 → 170 → 398 µV). The mode
 which don't repeat in the check. → A contact check during recording (warn + leave bad windows
 out) is needed; finger gestures need a snug band.
 
+### 0.10.1: contact check, and three fixes (24 Nov)
+
+**Contact check** (`core/ContactCheck.kt`), the answer to E-fingers. A window has bad contact on a
+channel when that channel is far above the others (RMS ≥ 8× the median channel and ≥ 500 µV) or
+spikes beyond ±20,000 µV. Muscle raises several channels together; a loose electrode or a moving
+band raises one alone. Guy's POINT takes (channel 8 ~3000 µV vs ~240, spikes to 52,000 µV) trip
+both conditions. On the bundled recordings, 1 window out of 1305 is flagged (a unit test keeps this ≤ 0.5%).
+
+| Threshold tried (ratio, floor) | guy | tomer | tomer_long |
+|---|---|---|---|
+| 6×, 300 µV | 5/435 | 0/435 | 0/435 |
+| 8×, 300 µV | 4/435 | 0/435 | 0/435 |
+| **8×, 500 µV** (chosen) | **1/435** | 0/435 | 0/435 |
+
+- While recording or checking: a warning on the full-screen prompt once a channel was bad in 3 of
+  the last 5 windows ("Channel 8 lost contact: tighten the armband").
+- Training leaves those windows out. This is recomputed from the raw samples each time, so older
+  recordings are covered too. The result says how many windows were dropped and which gestures lost
+  ≥ 10%. If a gesture has no good window left, training stops with a clear message.
+- Home step 1: a live bar per channel (log scale), red where contact is bad.
+- Not covered: slow drift such as Guy's PEACE channel 7 (54 → 170 → 398 µV). It stays below the rule.
+
+**Fixes:**
+1. Fast mode sends a command only when it changes, so fist → OPEN button → fist left the hand open
+   (the second CLOSE counted as a repeat). Now any manual command, preset, live control or wrist step
+   resets that memory (`CommandGate.handMovedOtherwise`, unit test).
+2. After a recording, the armband pauses while the phone trains (training needs the CNN thread) and
+   now reconnects by itself afterwards. Before, the user had to tap Connect again.
+3. A person whose only model is the bundled PC one (Guy now) is offered **Record a new model**
+   first, not a calibration that would build on the old PC data.
+
 ## Decisions log
 
 | Date | Decision | Why |
@@ -371,6 +402,7 @@ out) is needed; finger gestures need a snug band.
 | 2026-11-22 | Keep the CNN; latency via the decision rule (Fast mode); verify on the phone only | The user: the CNN is the concept; no more PC checks |
 | 2026-11-22 | Finger gestures as absolute poses; wrist proportional to effort (old hand only); a user view for anyone | The user's three directions |
 | 2026-11-22 | Model lineages: a full recording starts a model; a calibration extends the chosen model's recordings; never mix people or gesture sets; a name is required | The user's rules for training |
+| 2026-11-24 | Contact check: warn live, leave bad-contact windows out of training | E-fingers: the model learned electrode artefacts |
 | 2026-11-15 | Train on the phone (own L-BFGS), not on the PC | No PC round trip each session; matches sklearn offline |
 
 ## Ethics notes (to expand)

@@ -32,4 +32,15 @@ class CommandGateTest {
         gate.stop(); gate.resume()
         assertEquals(HandCommand.CLOSE, gate.fromClassifier(Gesture.CLOSE), "resume forgets the last command")
     }
+
+    @Test
+    fun `after a manual command the same classifier command is sent again`() {
+        val gate = CommandGate(sendOnlyOnChange = true)
+        assertEquals(HandCommand.CLOSE, gate.fromClassifier(Gesture.CLOSE))
+        assertEquals(HandCommand.OPEN, gate.manual(HandCommand.OPEN))
+        assertEquals(HandCommand.CLOSE, gate.fromClassifier(Gesture.CLOSE), "the hand is open now: fist must close it")
+        assertNull(gate.fromClassifier(Gesture.CLOSE))
+        gate.handMovedOtherwise()
+        assertEquals(HandCommand.CLOSE, gate.fromClassifier(Gesture.CLOSE), "a preset or wrist step moved the hand")
+    }
 }

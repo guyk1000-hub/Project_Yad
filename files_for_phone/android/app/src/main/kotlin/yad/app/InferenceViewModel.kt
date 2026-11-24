@@ -25,6 +25,7 @@ import yad.app.hand.SimulatedHand
 import yad.app.ml.Engine
 import yad.app.ml.TfliteFeatureExtractor
 import yad.core.ChannelLevels
+import yad.core.ContactCheck
 import yad.core.CommandGate
 import yad.core.DecisionPolicy
 import yad.core.EmgWindow
@@ -93,6 +94,10 @@ data class UiState(
     val acceptBroadcast: Boolean = false,
     val lagMs: Int = 0,
     val liveLevels: DoubleArray? = null,
+    /** Per-channel RMS over the last few windows (µV), for the live bars. */
+    val quickLevels: DoubleArray? = null,
+    /** Channels (from 0) with lasting bad electrode contact right now (ContactCheck.Live). */
+    val badContact: Set<Int> = emptySet(),
     val restReference: DoubleArray? = null,
     // hand
     val handModel: HandModel = HandModel.HAIFA3D_V1,
@@ -122,6 +127,8 @@ data class UiState(
     val checkResults: List<String> = emptyList(),
     val checkStatus: String? = null,
     val trainingStatus: String? = null,
+    /** After training: how many windows were left out for bad electrode contact ("" = none). */
+    val contactNote: String = "",
     val recordings: List<RecordingInfo> = emptyList(),
     val newModelLabel: String = "",
     val recordGestures: GestureSet = GestureSet.BASIC,
@@ -227,6 +234,8 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
     private val filters = FilterChain.pi()
     private var windower = Windower()
     private val levels = ChannelLevels()
+    private val quickLevels = ChannelLevels(windows = 3)
+    private val contact = ContactCheck.Live()
     private var cursor = 0
     private val cnnTimes = ArrayDeque<Double>()
     private val headTimes = ArrayDeque<Double>()
@@ -396,13 +405,15 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
         val hop = if (s0.decisionMode == DecisionMode.FAST && s0.source == Source.ARMBAND) s0.fastHopMs * SAMPLE_RATE / 1000 else 100
         windower = Windower(hop = hop)
         levels.clear()
+        quickLevels.clear()
+        contact.clear()
         rebuildPolicy(_state.value)
         cnnTimes.clear(); headTimes.clear()
         _state.update {
             it.copy(
                 decided = null, confidence = 0.0, windowGesture = null, trueGesture = null,
                 windows = 0, windowCorrect = 0, scoring = GroupScorer.Totals(), steadyAccuracy = 0.0,
-                liveLevels = null, lagMs = 0,
+                liveLevels = null, quickLevels = null, badContact = emptySet(), lagMs = 0,
             )
         }
     }
@@ -451,13 +462,15 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
             if (c != null && phase != null) c.addSample(sample.copyOf(), phase)   // raw, before filtering
             val window = windower.push(filters.process(sample)) ?: continue
             levels.add(window)
+            quickLevels.add(window)
+            val bad = contact.add(window)
             val probs = handleWindow(window, null)
             if (c != null && phase != null && probs != null) {
                 val h = head!!
                 c.addWindow(phase, h.classes[probs.indices.maxBy { probs[it] }], probs, window.length)
                 lastDecision?.let { c.addDecision(phase, it) }
             }
-            _state.update { it.copy(lagMs = backlog * 1000 / SAMPLE_RATE, liveLevels = levels.mean()) }
+            _state.update { it.copy(lagMs = backlog * 1000 / SAMPLE_RATE, liveLevels = levels.mean(), quickLevels = quickLevels.mean(), badContact = bad) }
             if (c != null) updateCheck(c)
         }
     }
@@ -625,7 +638,7 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
                 h?.classes ?: gestures.map { it.id }.toIntArray(),
                 phaseSeconds = if (takes > 0) Calibration.PHASE_SECONDS else GuidedCheck.PHASE_SECONDS,
                 takes = maxOf(takes, 1), gestures = gestures)
-            _state.update { it.copy(checkResults = emptyList(), checkStatus = null, trainingStatus = null) }
+            _state.update { it.copy(checkResults = emptyList(), checkStatus = null, trainingStatus = null, contactNote = "") }
         }
     }
 
@@ -653,9 +666,12 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
             val fileName = "rec_${user}_${timestamp()}.bin"
             val file = catalog.saveRecording(user, fileName, bytes)
             val saved = saveToDownloads(fileName, bytes)
-            _state.update { it.copy(checkPrompt = null, checkStep = null, checkStatus = saved, trainingStatus = "Recording done.") }
+            _state.update { it.copy(checkPrompt = null, checkStep = null, checkStatus = saved,
+                trainingStatus = "Recording done. The armband pauses while the phone learns, then reconnects by itself.") }
             refreshRecordings(user)
+            // Training needs this thread (the CNN): pause the armband, and reconnect when training is over.
             stopRun()
+            reconnectAfterTraining = true
             val parent = recordingParent
             val lineage = if (parent == null) yad.core.ModelLineage(user, listOf(file.name))
                 else catalog.lineage(parent).extendedWith(file.name, parent)
@@ -687,6 +703,16 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
 
     private var pending: PendingTraining? = null
 
+    /** A recording paused the armband for training: start it again afterwards (trained or not). */
+    @Volatile
+    private var reconnectAfterTraining = false
+
+    private fun reconnectIfPaused() {
+        if (!reconnectAfterTraining) return
+        reconnectAfterTraining = false
+        if (_state.value.source == Source.ARMBAND) start()
+    }
+
     /** Trains now if the new model has a name; otherwise asks for one first. */
     private fun requestTraining(p: PendingTraining) {
         pending = p
@@ -705,6 +731,7 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
     fun skipTraining() {
         pending = null
         _state.update { it.copy(askName = false, trainingStatus = "Not trained. The recording is kept.") }
+        reconnectIfPaused()
     }
 
     /** Retrains the model in use from its own lineage, as a new model (no armband needed). */
@@ -722,6 +749,7 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
         pending = null
         trainLineage(p.lineage, p.newRecording)
         _state.update { it.copy(newModelLabel = "") }     // the next model gets its own name
+        reconnectIfPaused()
     }
 
     /**
@@ -739,9 +767,13 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
             val rmsOver = parent?.let { catalog.head(it).rmsOver }
                 ?: (if (catalog.hasBundledModel(user)) catalog.head(user).rmsOver else yad.core.RmsOver.TIME)
             val files = catalog.lineageFiles(lineage)
-            val sets = files.mapIndexed { k, f ->
+            val allSets = files.mapIndexed { k, f ->
                 recordingFeatures(f, rmsOver, fx) { pct -> trainingStatus("Computing features, recording ${k + 1}/${files.size}: $pct%") }
             }
+            // Windows with bad electrode contact are left out: the model would learn the artefact (E-fingers).
+            val sets = files.zip(allSets) { f, set -> set.select(goodContact(f, set.size)) }
+            val contactNote = contactSummary(allSets, sets)
+            _state.update { it.copy(contactNote = contactNote.trim()) }
             val pc = if (lineage.pcData) catalog.pcTrainingData(user)?.takeIf { it.second == rmsOver }?.first else null
             check(sets.isNotEmpty() || pc != null) { "nothing to train on" }
             // An honest number: the parent model on the new recording, which it has never seen.
@@ -772,10 +804,40 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(models = catalog.names) }
             loadModel(name)    // also refreshes the person list
             trainingStatus("✓ Saved ${displayName(name)}: ${from.size} recordings, ${data.size} windows, trained in $secs s. " +
-                before + "Run a check to see how well it works.")
+                contactNote + before + "Run a check to see how well it works.")
         } catch (e: Exception) {
             trainingStatus("Training failed: ${e.message}")
         }
+    }
+
+    /**
+     * Worker thread: which of a recording's training windows (same order as [recordingFeatures]) had
+     * good electrode contact. Recomputed from the raw samples (filters only, no CNN), so recordings
+     * and feature caches made before the contact check are covered too.
+     */
+    private fun goodContact(f: java.io.File, expected: Int): BooleanArray {
+        val (raw, labels) = GuidedCheck.readSamples(f.readBytes())
+        val windows = Calibration.windows(raw, labels, hop = Calibration.RECORDING_HOP)
+        check(windows.size == expected) { "${f.name}: ${windows.size} windows but $expected cached features" }
+        return BooleanArray(windows.size) { ContactCheck.isGood(windows[it].first) }
+    }
+
+    /**
+     * "Left out 34 windows with bad contact (POINT 30%). " or ""; throws if a gesture has no good
+     * window left, since the model would then not know it at all.
+     */
+    private fun contactSummary(all: List<TrainingSet>, kept: List<TrainingSet>): String {
+        fun counts(sets: List<TrainingSet>) = sets.flatMap { it.labels.toList() }.groupingBy { it }.eachCount()
+        val before = counts(all)
+        val after = counts(kept)
+        val empty = before.keys.filter { (after[it] ?: 0) == 0 }.mapNotNull { Gesture.fromId(it)?.name }
+        check(empty.isEmpty()) { "no window of ${empty.joinToString()} had good electrode contact. Tighten the armband and record again." }
+        val dropped = before.values.sum() - after.values.sum()
+        if (dropped == 0) return ""
+        val heavy = before.filter { (g, n) -> (n - (after[g] ?: 0)) * 10 >= n }     // lost ≥ 10%
+            .map { (g, n) -> "${Gesture.fromId(g)?.name ?: g} ${(n - (after[g] ?: 0)) * 100 / n}%" }
+        return "Left out $dropped windows with bad electrode contact" + (if (heavy.isEmpty()) "" else " (${heavy.joinToString()})") +
+            (if (heavy.isEmpty()) ". " else ": tighten the armband next time. ")
     }
 
     /** Worker thread: a recording's training windows as head inputs, cached in a .feat file next to it. */
@@ -889,6 +951,7 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun moveFinger(finger: Int, percent: Int, source: String) {
+        gate.handMovedOtherwise()
         val model = _state.value.handModel
         val what = "${model.fingers.getOrElse(finger - 1) { "finger $finger" }} → $percent%"
         if (finger !in 1..model.fingers.size) return log(source, what, "not supported by the ${model.title.lowercase()}")
@@ -943,6 +1006,7 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Runs [what] on the real old hand, or logs it as simulated; reports failures. */
     private suspend fun onOldHand(source: String, what: String, block: suspend (Haifa3dBleHand) -> Unit) {
+        gate.handMovedOtherwise()     // presets, actions, wrist steps: the next classifier command is sent even if it repeats
         if (!_state.value.realHand) return log(source, what, "simulated")
         try {
             block(oldHand)
@@ -966,6 +1030,7 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
 
     fun v1Hold(motor: Haifa3dProtocol.Motor, closing: Boolean) {
         held[motor] = closing
+        gate.handMovedOtherwise()
         if (liveJob?.isActive == true) return
         val what = "live ${motor.title} ${if (motor == Haifa3dProtocol.Motor.TURN) (if (closing) "left" else "right") else (if (closing) "close" else "open")}"
         liveJob = viewModelScope.launch(Dispatchers.Default) {
@@ -1072,6 +1137,7 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun deliver(cmd: HandCommand, source: String) {
+        if (source != "classifier") gate.handMovedOtherwise()
         val model = _state.value.handModel
         if (!model.supports(cmd)) {
             log(source, cmd, "not supported by the ${model.title.lowercase()}")

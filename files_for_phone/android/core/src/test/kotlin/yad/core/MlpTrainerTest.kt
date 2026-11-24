@@ -88,3 +88,14 @@ class TrainerVsSklearnTest {
         }
     }
 }
+
+class TrainingSetSelectTest {
+    @Test
+    fun `select keeps features, labels and weights of the chosen samples`() {
+        val set = TrainingSet(List(4) { floatArrayOf(it.toFloat()) }, intArrayOf(0, 1, 2, 1), doubleArrayOf(1.0, 2.0, 3.0, 4.0))
+        val kept = set.select(booleanArrayOf(true, false, true, true))
+        kotlin.test.assertEquals(listOf(0f, 2f, 3f), kept.features.map { it[0] })
+        kotlin.test.assertEquals(listOf(0, 2, 1), kept.labels.toList())
+        kotlin.test.assertEquals(listOf(1.0, 3.0, 4.0), kept.weights.toList())
+    }
+}
