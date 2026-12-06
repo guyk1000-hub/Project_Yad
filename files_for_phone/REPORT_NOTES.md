@@ -379,6 +379,10 @@ both conditions. On the bundled recordings, 1 window out of 1305 is flagged (a u
   ≥ 10%. If a gesture has no good window left, training stops with a clear message.
 - Home step 1: a live bar per channel (log scale), red where contact is bad.
 - Not covered: slow drift such as Guy's PEACE channel 7 (54 → 170 → 398 µV). It stays below the rule.
+- **On the phone (6 Dec, Guy):** the "lost contact" warning appeared briefly a few times during
+  recording; the users tightened the band and it cleared. Training left out about 4–20 windows per
+  recording (≈ 0.3–4% of a full recording's 1335, up to ~4% of a calibration's 445). After each
+  recording the armband reconnected by itself.
 
 **Fixes:**
 1. Fast mode sends a command only when it changes, so fist → OPEN button → fist left the hand open

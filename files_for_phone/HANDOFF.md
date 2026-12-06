@@ -7,7 +7,7 @@ Read this first, then `REPORT_NOTES.md` (all results and the decisions log). `DE
 
 The users are wrapping up. Three phases, in order; anything else becomes "future work" in the report.
 
-1. **Freeze + verify on hardware** (now): `VERIFY_1.0.md` is the session script. Only fixes for
+1. **Freeze + verify on hardware** (done 6 Dec, tag `v1.0` = 0.10.1; hands not re-tested): `VERIFY_1.0.md` is the session script. Only fixes for
    what fails there. Then the user pushes and tags `v1.0`.
 2. **Polish the user view only**: style, Home, guided flows with gesture pictures/cues, remember
    the last person, update-vs-new model after a calibration, keep running with the screen off
@@ -120,7 +120,7 @@ permissions): check them from the users' screenshots.
 | Verified | Not yet verified |
 |---|---|
 | Armband → phone, 500 S/s; phone = Pi computation | 0.10.0 lineages / calibrate-a-chosen-model / name dialog (the users were about to use it) |
-| | 0.10.1 contact check (warning, bars, windows left out), auto-reconnect, Fast-mode gate fix |
+| 0.10.1 contact check (warning, windows left out), auto-reconnect; Guy 5 gestures 88 → 91 → 94%; M6 table (6 Dec) | 0.10.1 Fast-mode gate fix; 0.11.0 user view (screenshots pending) |
 | Training from zero on the phone (Tomer **100%** right after recording) | The new hand driven by **our** app (only their manager APK was seen moving it) |
 | Short calibration keeps Tomer accurate a week later (user: "worked perfect") | Old-hand panel extras (presets, config, live control, wrist follows effort) |
 | Fast mode "seems to work so far" | Old hand: Finger 1 = index for POINT/PEACE |
