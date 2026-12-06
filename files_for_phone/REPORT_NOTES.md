@@ -387,6 +387,21 @@ both conditions. On the bundled recordings, 1 window out of 1305 is flagged (a u
   model from zero and scored **100%** (reported by Guy). Shows the app works for someone new
   without any PC step. (To confirm for the report: right after recording or on a later day?)
 
+### E-guy-dec: Guy's new 5-gesture model, then two calibrations (6 Dec, 0.10.1)
+
+A new full recording (5 gestures, armband snug), trained from zero on the phone, then two quick
+calibrations of that model, each followed by a guided check:
+
+| Model | Check accuracy |
+|---|---|
+| New model (one full recording) | 88% |
+| + calibration 1 | 91% |
+| + calibration 2 | 94% |
+
+Compared with Guy on 14 Nov (46%, old PC model) and 22 Nov (32% / 58%, 7 gestures with bad electrode
+contact): with a snug band and 5 gestures, a phone-trained model works for Guy too, and each short
+calibration adds to it (the lineage keeps all its recordings).
+
 ### 0.11.0: the user view redesigned (Phase 2, 6 Dec)
 
 Aim: an app anyone can use without explanation, built like everyday phone apps. Only the user view
