@@ -9,7 +9,7 @@ The users are wrapping up. Three phases, in order; anything else becomes "future
 
 1. **Freeze + verify on hardware** (done 6 Dec, tag `v1.0` = 0.10.1; hands not re-tested): `VERIFY_1.0.md` is the session script. Only fixes for
    what fails there. Then the user pushes and tags `v1.0`.
-2. **Polish the user view only**: style, Home, guided flows with gesture pictures/cues, remember
+2. **Polish the user view only** (done 6 Dec: 0.11.0 UI, 0.12.0 screen off, new icon; verified on the phone): style, Home, guided flows with gesture pictures/cues, remember
    the last person, update-vs-new model after a calibration, keep running with the screen off
    (foreground service). The engineering view stays as it is.
 3. **Report**: a .docx in English with the structure of the earlier report (Fill-Harmonic), built

@@ -447,6 +447,10 @@ shows "Yad is running · <person> · <gesture>" with a STOP / RESUME button; tap
 It stops 3 s after the armband is disconnected (the pause between a recording and its training
 doesn't stop it). The app asks for the notification permission once, when connecting the armband.
 Not changed: during a recording the beep / vibration cues need the screen on.
+On the phone (6 Dec): keeps working with the screen off. The notification was hidden at first
+because the notification permission wasn't granted (Android then hides a service's notification);
+after allowing it, it shows with STOP. Home now says when notifications are off, with a button to
+the setting.
 
 ## Decisions log
 
