@@ -308,13 +308,21 @@ verify on the phone only. So the latency work is in the decision rule:
 - The guided check now measures the **reaction time** (cue → first right decision) per gesture,
   so Groups vs Fast is compared on the phone.
 
-Results: to be measured on the phone (table to fill: mode, N, hop, accuracy, median reaction).
+Results on the phone (Guy, 6 Dec, his December model after two calibrations, same armband placement,
+guided check each; reaction = cue → first right decision, so it includes the person's own reaction):
 
 | Mode | Windows | Hop | Accuracy | Median reaction |
 |---|---|---|---|---|
-| Groups | 4 | 200 ms | | |
-| Fast | 3 | 200 ms | | |
-| Fast | 3 | 100 ms | | |
+| Groups | 4 | 200 ms | 90% | 1.6 s |
+| Fast | 3 | 200 ms | 88% | 1.4 s |
+| Fast | 3 | 100 ms | not measurable | — |
+
+- Fast reacts 0.2 s sooner for 2 points less accuracy. The bench predicted a larger gain (E-latency,
+  Tomer: 1.8 → 1.4 s), but that compared with groups of 6; the users already ran groups of 4.
+- 100 ms overlapping windows don't work on the S23 FE: a new window every 100 ms needs the CNN
+  (~95 ms) plus the head and filtering in under 100 ms, so the phone falls behind from the start and
+  the delay keeps growing. With this CNN, 200 ms is the limit; faster needs a smaller or faster model
+  (future work).
 
 ### 0.9.0: finger gestures, wrist follows effort, a user view (22 Nov)
 
@@ -449,6 +457,7 @@ changed; the engineering view is the same.
 | 2026-11-24 | Contact check: warn live, leave bad-contact windows out of training | E-fingers: the model learned electrode artefacts |
 | 2026-12-06 | Close the project: verify (v1.0) → polish the user view → report | The users' plan |
 | 2026-12-06 | User view redesigned; names asked before recording; fixed teal palette, not wallpaper colours | Clear for anyone; status colours must always read |
+| 2026-12-06 | Fast mode stays at 200 ms windows; 100 ms isn't feasible with this CNN on the S23 FE | M6: the phone falls behind at once |
 | 2026-11-15 | Train on the phone (own L-BFGS), not on the PC | No PC round trip each session; matches sklearn offline |
 
 ## Ethics notes (to expand)
