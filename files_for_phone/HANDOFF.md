@@ -3,7 +3,19 @@
 Read this first, then `REPORT_NOTES.md` (all results and the decisions log). `DESIGN.md` and
 `FINDINGS.md` are background from the first weeks.
 
-## 1. What this is
+## 0. Closing the project (agreed 2026-12-06)
+
+The users are wrapping up. Three phases, in order; anything else becomes "future work" in the report.
+
+1. **Freeze + verify on hardware** (now): `VERIFY_1.0.md` is the session script. Only fixes for
+   what fails there. Then the user pushes and tags `v1.0`.
+2. **Polish the user view only**: style, Home, guided flows with gesture pictures/cues, remember
+   the last person, update-vs-new model after a calibration, keep running with the screen off
+   (foreground service). The engineering view stays as it is.
+3. **Report**: a .docx in English with the structure of the earlier report (Fill-Harmonic), built
+   from `REPORT_NOTES.md`, with figures and a demo video.
+
+
 
 EMG gesture control of a prosthetic hand. A **MindRove armband** (8 channels, 500 Hz, over its own
 WiFi) streams to an **Android app on a Samsung Galaxy S23 FE**, which recognises the gesture and
