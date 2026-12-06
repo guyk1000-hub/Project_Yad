@@ -381,6 +381,12 @@ both conditions. On the bundled recordings, 1 window out of 1305 is flagged (a u
 3. A person whose only model is the bundled PC one (Guy now) is offered **Record a new model**
    first, not a calibration that would build on the old PC data.
 
+### A third user (early Dec 2026)
+
+- A new person (female, not one of the developers) was added on the phone, recorded a 5-gesture
+  model from zero and scored **100%** (reported by Guy). Shows the app works for someone new
+  without any PC step. (To confirm for the report: right after recording or on a later day?)
+
 ## Decisions log
 
 | Date | Decision | Why |
