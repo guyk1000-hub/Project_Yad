@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Status-bar icon: the app icon's hand, white on transparent (Android tints it). -->
+<!-- Status-bar icon: the app icon's hand and band, white on transparent (Android tints it). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FFFFFF" android:pathData="M7,11.5h10v5.5a4,4 0 0 1 -4,4h-2a4,4 0 0 1 -4,-4z" />
-    <path android:strokeColor="#FFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round" android:pathData="M8,12V5" />
-    <path android:strokeColor="#FFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round" android:pathData="M10.7,12V3.5" />
-    <path android:strokeColor="#FFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round" android:pathData="M13.4,12V4.5" />
-    <path android:strokeColor="#FFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round" android:pathData="M16,12V6.5" />
-    <path android:strokeColor="#FFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round" android:pathData="M7.5,16L4.5,12.5" />
+    android:width="24dp" android:height="24dp" android:viewportWidth="66" android:viewportHeight="66">
+    <group android:translateX="-21" android:translateY="-21">
+        <path android:fillColor="#FFFFFF" android:strokeColor="#FFFFFF" android:strokeWidth="9" android:strokeLineJoin="round" android:pathData="M43.5,50L66,50L67.5,59.5L62.5,72.5L61.5,79.5L47.5,79.5L46.5,74L41.5,66z" />
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="7.6" android:strokeLineCap="round" android:pathData="M45.5,53L40.5,30.5" />
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="7.6" android:strokeLineCap="round" android:pathData="M52.5,52L51,25.5" />
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="7.6" android:strokeLineCap="round" android:pathData="M59.5,52L61,28" />
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="7.6" android:strokeLineCap="round" android:pathData="M65,55L70,36.5" />
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="8.4" android:strokeLineCap="round" android:pathData="M45.5,68L37,59.5" />
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="7.8" android:strokeLineCap="round" android:pathData="M37,59.5L33,50" />
+        <path android:fillColor="#FFFFFF" android:pathData="M44.5,77h19a4,4 0 0 1 4,4v1a4,4 0 0 1 -4,4h-19a4,4 0 0 1 -4,-4v-1a4,4 0 0 1 4,-4z" />
+    </group>
 </vector>

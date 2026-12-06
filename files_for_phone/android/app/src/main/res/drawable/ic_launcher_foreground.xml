@@ -1,17 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- App icon: an open hand, fingers spread, thumb with a joint, an armband (mint) on the wrist.
+     108 dp canvas, art inside the 72 dp visible circle. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- palm -->
-    <path android:fillColor="#FFFFFF"
-        android:pathData="M42,50h24a6,6 0 0 1 6,6v12a12,12 0 0 1 -12,12h-12a12,12 0 0 1 -12,-12v-12a6,6 0 0 1 6,-6z" />
-    <!-- fingers: index, middle, ring, pinky -->
-    <path android:strokeColor="#FFFFFF" android:strokeWidth="7" android:strokeLineCap="round" android:pathData="M45,54V34" />
-    <path android:strokeColor="#FFFFFF" android:strokeWidth="7" android:strokeLineCap="round" android:pathData="M53,54V30" />
-    <path android:strokeColor="#FFFFFF" android:strokeWidth="7" android:strokeLineCap="round" android:pathData="M61,54V33" />
-    <path android:strokeColor="#FFFFFF" android:strokeWidth="7" android:strokeLineCap="round" android:pathData="M68.5,56V39" />
-    <!-- thumb -->
-    <path android:strokeColor="#FFFFFF" android:strokeWidth="7" android:strokeLineCap="round" android:pathData="M39,68L31,56" />
-    <!-- armband -->
-    <path android:fillColor="#9EF2E4" android:pathData="M44,82h20a3,3 0 0 1 3,3v2a3,3 0 0 1 -3,3h-20a3,3 0 0 1 -3,-3v-2a3,3 0 0 1 3,-3z" />
+    <path android:fillColor="#FFFFFF" android:strokeColor="#FFFFFF" android:strokeWidth="9" android:strokeLineJoin="round" android:pathData="M43.5,50L66,50L67.5,59.5L62.5,72.5L61.5,79.5L47.5,79.5L46.5,74L41.5,66z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="7.6" android:strokeLineCap="round" android:pathData="M45.5,53L40.5,30.5" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="7.6" android:strokeLineCap="round" android:pathData="M52.5,52L51,25.5" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="7.6" android:strokeLineCap="round" android:pathData="M59.5,52L61,28" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="7.6" android:strokeLineCap="round" android:pathData="M65,55L70,36.5" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="8.4" android:strokeLineCap="round" android:pathData="M45.5,68L37,59.5" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="7.8" android:strokeLineCap="round" android:pathData="M37,59.5L33,50" />
+    <path android:fillColor="#9EF2E4" android:pathData="M44.5,77h19a4,4 0 0 1 4,4v1a4,4 0 0 1 -4,4h-19a4,4 0 0 1 -4,-4v-1a4,4 0 0 1 4,-4z" />
 </vector>
