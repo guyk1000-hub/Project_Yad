@@ -436,6 +436,7 @@ changed; the engineering view is the same.
 - **Hand:** pick the hand, connect, large tiles for the moves it can do; presets and single fingers
   behind "More controls".
 - **Settings:** grouped like Android's own: you, look, gestures, recording, help, developers.
+- Installed on the phone 6 Dec: the users: "looks great".
 
 ## Decisions log
 

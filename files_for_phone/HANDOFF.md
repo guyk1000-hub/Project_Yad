@@ -120,7 +120,7 @@ permissions): check them from the users' screenshots.
 | Verified | Not yet verified |
 |---|---|
 | Armband → phone, 500 S/s; phone = Pi computation | 0.10.0 lineages / calibrate-a-chosen-model / name dialog (the users were about to use it) |
-| 0.10.1 contact check (warning, windows left out), auto-reconnect; Guy 5 gestures 88 → 91 → 94%; M6 table (6 Dec) | 0.10.1 Fast-mode gate fix; 0.11.0 user view (screenshots pending) |
+| 0.10.1 contact check (warning, windows left out), auto-reconnect; Guy 5 gestures 88 → 91 → 94%; M6 table (6 Dec) | 0.10.1 Fast-mode gate fix; 0.11.0 user view: installed, "looks great" (details not yet reviewed) |
 | Training from zero on the phone (Tomer **100%** right after recording) | The new hand driven by **our** app (only their manager APK was seen moving it) |
 | Short calibration keeps Tomer accurate a week later (user: "worked perfect") | Old-hand panel extras (presets, config, live control, wrist follows effort) |
 | Fast mode "seems to work so far" | Old hand: Finger 1 = index for POINT/PEACE |
