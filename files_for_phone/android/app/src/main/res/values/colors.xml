@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Same teal as the app's theme (ui/YadTheme.kt). -->
+    <color name="yad_teal">#006A60</color>
+    <color name="yad_mint">#9EF2E4</color>
+    <color name="yad_background">#F5FAF8</color>
+    <color name="yad_background_dark">#0E1513</color>
+</resources>

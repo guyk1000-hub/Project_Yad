@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Yad" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/yad_background_dark</item>
+        <item name="android:windowSplashScreenBackground">@color/yad_background_dark</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/yad_teal</item>
+    </style>
+</resources>

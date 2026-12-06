@@ -100,6 +100,23 @@ class GuidedCheck(
         Gesture.fromId(phases[i].label)?.let { it to firstRight.getValue(i) * 1000 / sampleRate }
     }
 
+    /** A gesture's result in a check: % of windows right (null = none scored), the most common wrong answer, reaction time. */
+    data class GestureScore(val gesture: Gesture, val percent: Int?, val mostlyAs: Gesture?, val reactionMs: Int?)
+
+    /** Per gesture, in the order they were asked; the reaction time is the first take's. */
+    fun scores(): List<GestureScore> {
+        val reaction = reactionMs().groupBy({ it.first }, { it.second })
+        return gestures.map { g ->
+            val n = scored[g.id] ?: 0
+            GestureScore(
+                g,
+                if (n == 0) null else 100 * (correct[g.id] ?: 0) / n,
+                wrong[g.id]?.maxByOrNull { it.value }?.key?.let { Gesture.fromId(it) },
+                if (g == Gesture.REST) null else reaction[g]?.firstOrNull(),
+            )
+        }
+    }
+
     /** One line per gesture: accuracy and the most common wrong answer. */
     fun results(): List<String> = gestures.map { g ->
         val n = scored[g.id] ?: 0

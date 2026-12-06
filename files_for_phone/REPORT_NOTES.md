@@ -387,6 +387,29 @@ both conditions. On the bundled recordings, 1 window out of 1305 is flagged (a u
   model from zero and scored **100%** (reported by Guy). Shows the app works for someone new
   without any PC step. (To confirm for the report: right after recording or on a later day?)
 
+### 0.11.0: the user view redesigned (Phase 2, 6 Dec)
+
+Aim: an app anyone can use without explanation, built like everyday phone apps. Only the user view
+changed; the engineering view is the same.
+
+- **Look:** a calm teal Material 3 palette in light and dark (Settings: like the phone / light / dark),
+  status colours for ready / waiting / stop that stay readable in both, rounded cards, an app icon
+  (an open hand above an armband) and a matching launch screen.
+- **Pictures:** each gesture is a drawn hand (fist, open, point, peace sign, wrist turns with an arrow),
+  identical on every phone (emoji differ between makers). Used in the guide, prompts, results and the Hand tab.
+- **First start:** a 5-page guide (armband, teach the phone, move the hand, STOP), also under Help.
+  The app remembers who used it last.
+- **Home:** a "get ready" list (armband with live channel bars, gestures, hand optional), each row with its
+  one action; once ready, a live card with the gesture in a confidence ring and a large STOP.
+- **Train:** the model in use, then "Every day" (quick calibration, check) and "Start fresh" (new model).
+  Each opens a sheet with the gestures to hold, the name (required up front) and, for a calibration,
+  the model it builds on. Results: a score ring, the reaction time and a bar per gesture.
+- **Recording / check screen:** a countdown ring around the gesture, the round, what comes next, a
+  contact warning, and a beep plus a buzz at each change (can be switched off).
+- **Hand:** pick the hand, connect, large tiles for the moves it can do; presets and single fingers
+  behind "More controls".
+- **Settings:** grouped like Android's own: you, look, gestures, recording, help, developers.
+
 ## Decisions log
 
 | Date | Decision | Why |
@@ -409,6 +432,8 @@ both conditions. On the bundled recordings, 1 window out of 1305 is flagged (a u
 | 2026-11-22 | Finger gestures as absolute poses; wrist proportional to effort (old hand only); a user view for anyone | The user's three directions |
 | 2026-11-22 | Model lineages: a full recording starts a model; a calibration extends the chosen model's recordings; never mix people or gesture sets; a name is required | The user's rules for training |
 | 2026-11-24 | Contact check: warn live, leave bad-contact windows out of training | E-fingers: the model learned electrode artefacts |
+| 2026-12-06 | Close the project: verify (v1.0) → polish the user view → report | The users' plan |
+| 2026-12-06 | User view redesigned; names asked before recording; fixed teal palette, not wallpaper colours | Clear for anyone; status colours must always read |
 | 2026-11-15 | Train on the phone (own L-BFGS), not on the PC | No PC round trip each session; matches sklearn offline |
 
 ## Ethics notes (to expand)

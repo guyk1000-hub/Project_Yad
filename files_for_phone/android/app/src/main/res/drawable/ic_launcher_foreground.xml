@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- palm -->
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M42,50h24a6,6 0 0 1 6,6v12a12,12 0 0 1 -12,12h-12a12,12 0 0 1 -12,-12v-12a6,6 0 0 1 6,-6z" />
+    <!-- fingers: index, middle, ring, pinky -->
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="7" android:strokeLineCap="round" android:pathData="M45,54V34" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="7" android:strokeLineCap="round" android:pathData="M53,54V30" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="7" android:strokeLineCap="round" android:pathData="M61,54V33" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="7" android:strokeLineCap="round" android:pathData="M68.5,56V39" />
+    <!-- thumb -->
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="7" android:strokeLineCap="round" android:pathData="M39,68L31,56" />
+    <!-- armband -->
+    <path android:fillColor="#9EF2E4" android:pathData="M44,82h20a3,3 0 0 1 3,3v2a3,3 0 0 1 -3,3h-20a3,3 0 0 1 -3,-3v-2a3,3 0 0 1 3,-3z" />
+</vector>

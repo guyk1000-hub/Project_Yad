@@ -57,6 +57,9 @@ import java.util.concurrent.Executors
 
 enum class Source { REPLAY, ARMBAND }
 
+/** Light / dark look of the app; SYSTEM follows the phone. */
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
 /** GROUPS: the Pi's rule (average N windows, one decision per group). FAST: decide after every window (AgreeDecisionPolicy). */
 enum class DecisionMode { GROUPS, FAST }
 
@@ -155,6 +158,20 @@ data class UiState(
     val wristEffortPct: Int? = null,
     /** Simulated wrist, in ms of turning: negative = left. Shows what the old hand's wrist would do. */
     val simWristMs: Int = 0,
+    // user view
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    /** Beep and vibrate at each new gesture while recording or checking. */
+    val cues: Boolean = true,
+    /** The how-to guide was shown once (it opens by itself on the first launch). */
+    val guideSeen: Boolean = true,
+    /** The person was picked by the user (now or on an earlier launch), not just the default at start-up. */
+    val personChosen: Boolean = false,
+    /** The last check, per gesture. */
+    val checkScores: List<GuidedCheck.GestureScore> = emptyList(),
+    /** The gesture after the current phase of a running check / recording, if any. */
+    val checkNext: Gesture? = null,
+    /** Length of the current phase, for the countdown ring. */
+    val checkPhaseSeconds: Int = 1,
 ) {
     val decisionEveryMs: Int get() = if (decisionMode == DecisionMode.FAST) fastHopMs else groupSize * WINDOW_MS
 
@@ -184,6 +201,10 @@ private const val LOG_SIZE = 40
 private const val PREF_HAND = "hand_model"
 const val SIM_WRIST_MS = 3000
 private const val PREF_PRESETS = "hand_presets"
+private const val PREF_PERSON = "person"
+private const val PREF_THEME = "theme"
+private const val PREF_CUES = "cues"
+private const val PREF_GUIDE = "guide_seen"
 private const val TIMING_WINDOW = 50
 
 /**
@@ -253,14 +274,29 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
                     val check = golden!!.run(extractor!!, catalog.head("tomer"))
                     _state.update { it.copy(selfTest = "On-device check ${if (check.passed) "PASSED" else "FAILED"}: ${check.summary}", selfTestPassed = check.passed) }
                 }
+                // The person from the last launch, else the default model (the user view then asks who it is).
+                val saved = prefs.getString(PREF_PERSON, null)?.takeIf { it in catalog.people }
                 val first = catalog.latestFor("tomer") ?: if ("tomer" in names) "tomer" else names.firstOrNull()
-                if (first == null) _state.update { it.copy(status = "No models bundled") } else loadModel(first)
+                when {
+                    saved != null -> openPerson(saved)
+                    first == null -> _state.update { it.copy(status = "No models bundled", personChosen = false) }
+                    else -> loadModel(first).also { _state.update { it.copy(personChosen = false) } }
+                }
             } catch (e: Exception) {
-                _state.update { it.copy(status = "Failed to load: ${e.message}") }
+                _state.update { it.copy(status = "Failed to load: ${e.message}", personChosen = false) }
             }
         }
         viewModelScope.launch { simulatedHand.position.collect { p -> _state.update { it.copy(simulatedPosition = p) } } }
         viewModelScope.launch { receiver.status.collect { st -> _state.update { it.copy(armband = st) } } }
+        _state.update {
+            it.copy(
+                themeMode = prefs.getString(PREF_THEME, null)?.let { n -> ThemeMode.entries.firstOrNull { m -> m.name == n } } ?: ThemeMode.SYSTEM,
+                cues = prefs.getBoolean(PREF_CUES, true),
+                guideSeen = prefs.getBoolean(PREF_GUIDE, false),
+                // Remembered person: the user view waits for them to load instead of asking again.
+                personChosen = prefs.getString(PREF_PERSON, null) != null,
+            )
+        }
         val savedModel = prefs.getString(PREF_HAND, null)?.let { n -> HandModel.entries.firstOrNull { it.name == n } }
         if (savedModel != null) _state.update { it.copy(handModel = savedModel) }
         viewModelScope.launch { oldHand.battery.collect { b -> _state.update { it.copy(v1Battery = b) } } }
@@ -332,15 +368,35 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
     /** Switches to [person]: their newest model, or none yet (a new person records first). */
     fun selectPerson(person: String) {
         stopRun()
-        viewModelScope.launch(worker) {
-            val model = catalog.modelFor(person)
-            if (model != null) loadModel(model) else {
-                head = null; replay = null; wrist = null
-                resetSignalPath()
-                refreshRecordings(person)
-                _state.update { it.copy(model = null, modelInfo = null, person = person, people = catalog.people, peopleModels = peopleModels(), restReference = null, status = "$person: no model yet") }
-            }
+        prefs.edit().putString(PREF_PERSON, person).apply()
+        _state.update { it.copy(personChosen = true) }
+        viewModelScope.launch(worker) { openPerson(person) }
+    }
+
+    /** Worker thread. */
+    private fun openPerson(person: String) {
+        val model = catalog.modelFor(person)
+        if (model != null) loadModel(model) else {
+            head = null; replay = null; wrist = null
+            resetSignalPath()
+            refreshRecordings(person)
+            _state.update { it.copy(model = null, modelInfo = null, person = person, people = catalog.people, peopleModels = peopleModels(), restReference = null, status = "$person: no model yet") }
         }
+    }
+
+    fun setThemeMode(m: ThemeMode) {
+        prefs.edit().putString(PREF_THEME, m.name).apply()
+        _state.update { it.copy(themeMode = m) }
+    }
+
+    fun setCues(on: Boolean) {
+        prefs.edit().putBoolean(PREF_CUES, on).apply()
+        _state.update { it.copy(cues = on) }
+    }
+
+    fun setGuideSeen() {
+        prefs.edit().putBoolean(PREF_GUIDE, true).apply()
+        _state.update { it.copy(guideSeen = true) }
     }
 
     private fun peopleModels(): Map<String, String?> = catalog.people.associateWith { p -> catalog.modelFor(p)?.let { displayName(it) } }
@@ -638,7 +694,8 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
                 h?.classes ?: gestures.map { it.id }.toIntArray(),
                 phaseSeconds = if (takes > 0) Calibration.PHASE_SECONDS else GuidedCheck.PHASE_SECONDS,
                 takes = maxOf(takes, 1), gestures = gestures)
-            _state.update { it.copy(checkResults = emptyList(), checkStatus = null, trainingStatus = null, contactNote = "") }
+            _state.update { it.copy(checkResults = emptyList(), checkScores = emptyList(), checkScore = null, checkReactionMs = null,
+            checkStatus = null, trainingStatus = null, contactNote = "") }
         }
     }
 
@@ -652,8 +709,9 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
             val left = (start + c.phases[phase].seconds * SAMPLE_RATE - n + SAMPLE_RATE - 1) / SAMPLE_RATE
             val p = c.phases[phase]
             val title = if (p.label < 0) p.title else "Hold ${p.title}"
+            val next = c.phases.drop(phase + 1).firstOrNull { it.label >= 0 }?.let { Gesture.fromId(it.label) }
             _state.update {
-                it.copy(checkPrompt = "$title   ($left s)", checkStep = "${phase + 1}/${c.phases.size}",
+                it.copy(checkPrompt = "$title   ($left s)", checkStep = "${phase + 1}/${c.phases.size}", checkNext = next, checkPhaseSeconds = p.seconds,
                     checkGesture = Gesture.fromId(p.label), checkSecondsLeft = left, checkTitle = p.title,
                     checkProgress = (phase + 1f) / c.phases.size, checkIsRecording = recordingTakes > 0)
             }
@@ -682,7 +740,7 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
         val saved = saveToDownloads("yad_check_${c.model}_${timestamp()}.bin", c.toBytes())
         _state.update {
             it.copy(checkPrompt = null, checkStep = null, checkResults = results, checkStatus = saved,
-                checkScore = c.overallPercent(), checkReactionMs = c.medianReactionMs())
+                checkScore = c.overallPercent(), checkReactionMs = c.medianReactionMs(), checkScores = c.scores())
         }
     }
 
@@ -917,7 +975,7 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
             val user = catalog.userOf(name)
             catalog.delete(name)
             _state.update { it.copy(models = catalog.names) }
-            catalog.modelFor(user)?.let { loadModel(it) } ?: selectPerson(user)
+            catalog.modelFor(user)?.let { loadModel(it) } ?: openPerson(user)
         }
     }
 

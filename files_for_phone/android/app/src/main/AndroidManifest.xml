@@ -11,10 +11,14 @@
         android:name="android.permission.BLUETOOTH_SCAN"
         android:usesPermissionFlags="neverForLocation" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+    <!-- A short buzz at each new gesture while recording (Settings → Sounds and vibration). -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
-        android:label="Project Yad"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:label="Yad"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:theme="@style/Theme.Yad">
         <activity
             android:name=".MainActivity"
             android:exported="true"

@@ -37,6 +37,10 @@ class GuidedCheckTest {
         assertTrue(r[1].startsWith("CLOSE  100%"), r[1])
         assertTrue(r[2].startsWith("OPEN     0%"), r[2])
         assertTrue(r[0].startsWith("REST   100%"), r[0])
+        val scores = check.scores().associateBy { it.gesture }
+        assertEquals(100, scores.getValue(Gesture.CLOSE).percent)
+        assertEquals(0, scores.getValue(Gesture.OPEN).percent)
+        assertEquals(Gesture.REST, scores.getValue(Gesture.OPEN).mostlyAs)
         // 6 s per gesture = 30 windows; the first second (5 windows) isn't scored.
         assertTrue(r[1].contains("(25/25)"), r[1])
 

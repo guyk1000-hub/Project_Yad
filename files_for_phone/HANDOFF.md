@@ -43,7 +43,7 @@ no longer part of the project (`files_for_pi/`, `training_data/` are kept only a
 | Report notes | Keep `REPORT_NOTES.md` updated after each feature/experiment (for the final report). |
 | Hardware time | Give step-by-step instructions that end with what to read off the phone. |
 
-## 3. Current app: 0.10.1 (`~/ProjectYad-0.10.1.apk`)
+## 3. Current app: 0.11.0 (`~/ProjectYad-0.11.0.apk`); verification runs on 0.10.1
 
 Build: `cd files_for_phone/android && ./gradlew :core:test :app:assembleDebug`
 (JAVA_HOME = `~/.local/share/mise/installs/java/corretto-21.0.13.0.11`). Copy the APK to
@@ -104,13 +104,16 @@ Bundled people (`tomer`, `guy`, with their PC models) + anyone added on the phon
 - The user view shows a **simulated hand** (pose + wrist bar, "Straighten" resets) when no
   hand is connected.
 
-### User view (`ui/UserApp.kt`)
-Welcome (pick / add a person) → tabs: **Home** (model in use + Change; 3 steps armband → gestures
-→ hand; live card with gesture, confidence, big STOP, simulated hand), **Train** (model name;
-quick calibration with "Calibrate: <model> Choose…"; new model = full recording with the finger
-switch; check with a plain result + reaction time; full-screen prompts; name dialog after
-recording), **Hand** (picker, connect, the hand's panel), **Settings** (Steady/Fast, how sure,
-wrist follows effort, engineering view).
+### User view (0.11.0: `ui/UserApp.kt`, `ui/YadTheme.kt`, `ui/Pictures.kt`)
+Guide on first start (5 pages, also Settings → Help) → person (remembered, `prefs "person"`) → tabs:
+**Home** (get-ready list with channel bars, then live card + STOP), **Train** (model in use; quick
+calibration / check / new model, each via a sheet asking the name first; result with a bar per
+gesture), **Hand** (picker, connect, move tiles, "More controls" = the full panels), **Settings**
+(theme, Steady/Fast, how sure, wrist follows effort, sounds and vibration, help, engineering view).
+Teal palette light/dark (`YadTheme`), status colours via `status.good/wait/stop`, drawn gesture
+pictures (`HandPicture`), app icon `res/drawable/ic_launcher_foreground.xml`. Screens were built
+without seeing them (no emulator; the Paparazzi screenshot plugin was blocked by the tool
+permissions): check them from the users' screenshots.
 
 ## 4. What is verified on hardware vs not
 
