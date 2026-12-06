@@ -345,6 +345,20 @@ private fun connectArmband(s: UiState, vm: InferenceViewModel) {
     vm.start()
 }
 
+/**
+ * Connect, asking once for the notification permission first: Yad keeps running with the screen
+ * off, and its notification (with STOP) shows that. It connects either way.
+ */
+@Composable
+private fun rememberConnect(s: UiState, vm: InferenceViewModel): () -> Unit {
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { connectArmband(s, vm) }
+    return {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) connectArmband(s, vm)
+        else launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+}
+
 private val UiState.armbandLive get() = source == Source.ARMBAND && running
 private val UiState.receiving get() = armbandLive && armband.samplesPerSecond > 400
 private val UiState.handReady get() = realHand && handState == "connected"
@@ -431,7 +445,7 @@ private fun GuideScreen(onDone: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { listOf(Gesture.CLOSE, Gesture.OPEN, Gesture.RIGHT).forEach { HandPicture(it, size = 64.dp) } }
         },
         GuidePage("3 · Move the hand", "Connect the hand in the Hand tab. Make a gesture and hold it: the hand follows in about a second. " +
-            "Relax, and nothing moves.") { HandPicture(Gesture.CLOSE, size = 150.dp) },
+            "Relax, and nothing moves. You can switch the screen off: Yad keeps working.") { HandPicture(Gesture.CLOSE, size = 150.dp) },
         GuidePage("4 · STOP is always there", "The big STOP button on Home stops gestures from moving the hand, at once. The buttons in the Hand tab still work. " +
             "Switch the hand off when you're done.") {
             Box(Modifier.size(150.dp).background(stop, CircleShape), contentAlignment = Alignment.Center) {
@@ -475,6 +489,7 @@ private fun GuideScreen(onDone: () -> Unit) {
 private fun HomeTab(s: UiState, vm: InferenceViewModel, onStart: (StartKind) -> Unit, onHand: () -> Unit) {
     val ready = s.receiving && s.model != null
     var choosingModel by remember { mutableStateOf(false) }
+    val connect = rememberConnect(s, vm)
 
     if (s.armbandLive) ContactWarning(s, recording = false)
     if (ready) LiveCard(s, vm)
@@ -495,7 +510,7 @@ private fun HomeTab(s: UiState, vm: InferenceViewModel, onStart: (StartKind) -> 
             },
             done = s.receiving, busy = s.armbandLive && !s.receiving,
         ) {
-            if (!s.armbandLive) Button(onClick = { connectArmband(s, vm) }) { Text("Connect") }
+            if (!s.armbandLive) Button(onClick = connect) { Text("Connect") }
             else if (!s.receiving) TextButton(onClick = vm::stopRun) { Text("Cancel") }
         }
         if (s.receiving) ChannelBars(s)
@@ -634,8 +649,9 @@ private enum class StartKind { CALIBRATE, CHECK, NEW_MODEL }
 private fun TrainTab(s: UiState, vm: InferenceViewModel, onStart: (StartKind) -> Unit) {
     var choosingModel by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
+    val connect = rememberConnect(s, vm)
     if (!s.armbandLive) Banner("Connect the armband first.", color = status.waitSoft, fg = status.wait) {
-        Button(onClick = { connectArmband(s, vm) }) { Text("Connect") }
+        Button(onClick = connect) { Text("Connect") }
     }
     TrainingProgress(s)
     if (s.checkScores.isNotEmpty() && s.checkScore != null) CheckResult(s, onCalibrate = { onStart(StartKind.CALIBRATE) })

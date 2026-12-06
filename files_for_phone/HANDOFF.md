@@ -43,7 +43,7 @@ no longer part of the project (`files_for_pi/`, `training_data/` are kept only a
 | Report notes | Keep `REPORT_NOTES.md` updated after each feature/experiment (for the final report). |
 | Hardware time | Give step-by-step instructions that end with what to read off the phone. |
 
-## 3. Current app: 0.11.0 (`~/ProjectYad-0.11.0.apk`); verification runs on 0.10.1
+## 3. Current app: 0.12.0 (`~/ProjectYad-0.12.0.apk`); v1.0 = 0.10.1 (verified)
 
 Build: `cd files_for_phone/android && ./gradlew :core:test :app:assembleDebug`
 (JAVA_HOME = `~/.local/share/mise/installs/java/corretto-21.0.13.0.11`). Copy the APK to
@@ -110,6 +110,9 @@ Guide on first start (5 pages, also Settings → Help) → person (remembered, `
 calibration / check / new model, each via a sheet asking the name first; result with a bar per
 gesture), **Hand** (picker, connect, move tiles, "More controls" = the full panels), **Settings**
 (theme, Steady/Fast, how sure, wrist follows effort, sounds and vibration, help, engineering view).
+Screen off (0.12.0): `RunService` foreground service + wake lock + notification with STOP, while the
+armband is live or training (`InferenceViewModel.keepRunningWithScreenOff`). Calibrations keep making
+new models (the users' choice).
 Teal palette light/dark (`YadTheme`), status colours via `status.good/wait/stop`, drawn gesture
 pictures (`HandPicture`), app icon `res/drawable/ic_launcher_foreground.xml`. Screens were built
 without seeing them (no emulator; the Paparazzi screenshot plugin was blocked by the tool

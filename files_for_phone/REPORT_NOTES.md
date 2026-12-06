@@ -438,6 +438,16 @@ changed; the engineering view is the same.
 - **Settings:** grouped like Android's own: you, look, gestures, recording, help, developers.
 - Installed on the phone 6 Dec: the users: "looks great".
 
+### 0.12.0: keeps working with the screen off (6 Dec)
+
+While the armband is live or the phone is learning, a foreground service (`RunService`, type
+"connected device") keeps the app at foreground priority, and a partial wake lock keeps the CPU on,
+so Android doesn't freeze the app when the screen goes off or another app is opened. A notification
+shows "Yad is running · <person> · <gesture>" with a STOP / RESUME button; tapping it opens the app.
+It stops 3 s after the armband is disconnected (the pause between a recording and its training
+doesn't stop it). The app asks for the notification permission once, when connecting the armband.
+Not changed: during a recording the beep / vibration cues need the screen on.
+
 ## Decisions log
 
 | Date | Decision | Why |
@@ -463,6 +473,8 @@ changed; the engineering view is the same.
 | 2026-12-06 | Close the project: verify (v1.0) → polish the user view → report | The users' plan |
 | 2026-12-06 | User view redesigned; names asked before recording; fixed teal palette, not wallpaper colours | Clear for anyone; status colours must always read |
 | 2026-12-06 | Fast mode stays at 200 ms windows; 100 ms isn't feasible with this CNN on the S23 FE | M6: the phone falls behind at once |
+| 2026-12-06 | Screen off: foreground service + wake lock + notification with STOP | The users' Phase 2 choice |
+| 2026-12-06 | A calibration keeps making a new model (no "update in place") | The users: keep it as it is |
 | 2026-11-15 | Train on the phone (own L-BFGS), not on the PC | No PC round trip each session; matches sklearn offline |
 
 ## Ethics notes (to expand)

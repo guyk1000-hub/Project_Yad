@@ -11,7 +11,10 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import yad.app.ui.label
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -170,6 +173,8 @@ data class UiState(
     val checkScores: List<GuidedCheck.GestureScore> = emptyList(),
     /** The gesture after the current phase of a running check / recording, if any. */
     val checkNext: Gesture? = null,
+    /** The phone is learning a model (keeps the screen-off service running). */
+    val training: Boolean = false,
     /** Length of the current phase, for the countdown ring. */
     val checkPhaseSeconds: Int = 1,
 ) {
@@ -286,6 +291,7 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(status = "Failed to load: ${e.message}", personChosen = false) }
             }
         }
+        keepRunningWithScreenOff(app)
         viewModelScope.launch { simulatedHand.position.collect { p -> _state.update { it.copy(simulatedPosition = p) } } }
         viewModelScope.launch { receiver.status.collect { st -> _state.update { it.copy(armband = st) } } }
         _state.update {
@@ -330,6 +336,42 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
                 if (gate.stopped) { log("classifier", what, "blocked by STOP"); continue }
                 if (!_state.value.realHand) simulateWrist(if (left) -units * Haifa3dProtocol.MS_PER_TIME_UNIT else units * Haifa3dProtocol.MS_PER_TIME_UNIT)
                 onOldHand("classifier", what) { it.execute(ProportionalWrist.step(left, units)) }
+            }
+        }
+    }
+
+    /**
+     * The foreground service (RunService) runs while the armband is live or the phone is learning,
+     * so both go on with the screen off. It stops a few seconds after neither is true, so the short
+     * pause between a recording and its training doesn't flap it.
+     */
+    private fun keepRunningWithScreenOff(app: Application) {
+        RunService.Session.toggleStop = { toggleStop() }
+        var stopLater: Job? = null
+        var running = false
+        viewModelScope.launch {
+            _state.map { s ->
+                val want = (s.running && s.source == Source.ARMBAND) || s.training || s.askName
+                val text = when {
+                    s.training -> "Learning your gestures…"
+                    s.stopped -> "Gestures don't move the hand. Tap RESUME to go on."
+                    s.checkPrompt != null -> if (s.checkIsRecording) "Recording" else "Check"
+                    else -> listOfNotNull(s.person?.replaceFirstChar { it.uppercase() }, s.decided?.label ?: "waiting for a gesture").joinToString(" · ")
+                }
+                Triple(want, text, s.stopped)
+            }.distinctUntilChanged().collect { (want, text, stopped) ->
+                if (want) {
+                    stopLater?.cancel(); stopLater = null
+                    if (!running) running = RunService.start(app)
+                    RunService.update(app, text, stopped)
+                } else if (running && stopLater == null) {
+                    stopLater = launch {
+                        delay(3_000)
+                        RunService.stop(app)
+                        running = false
+                        stopLater = null
+                    }
+                }
             }
         }
     }
@@ -818,6 +860,7 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
     private fun trainLineage(lineage: yad.core.ModelLineage, newRecording: java.io.File?) {
         val fx = extractor ?: return
         val user = lineage.person
+        _state.update { it.copy(training = true) }
         try {
             check(user == _state.value.person) { "this recording belongs to $user, not ${_state.value.person}" }
             val parent = lineage.parent
@@ -865,6 +908,8 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
                 contactNote + before + "Run a check to see how well it works.")
         } catch (e: Exception) {
             trainingStatus("Training failed: ${e.message}")
+        } finally {
+            _state.update { it.copy(training = false) }
         }
     }
 
@@ -1280,6 +1325,8 @@ class InferenceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        RunService.Session.toggleStop = null
+        RunService.stop(getApplication())
         loop?.cancel()
         receiver.stop()
         drivers.values.forEach { it.disconnect() }
