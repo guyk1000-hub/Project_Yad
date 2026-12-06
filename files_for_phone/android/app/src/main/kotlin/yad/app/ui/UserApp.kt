@@ -116,7 +116,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
@@ -300,6 +304,36 @@ private fun Banner(text: String, title: String? = null, color: Color = status.st
             }
             action()
         }
+    }
+}
+
+/**
+ * When notifications are off, Android hides Yad's "running" notification (and its STOP button)
+ * while the screen is off. Says so, with a button to the app's notification settings. Checked again
+ * each time the app comes back to the front.
+ */
+@Composable
+private fun NotificationsOffBanner() {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) enabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    if (enabled) return
+    Banner(
+        title = "Notifications are off",
+        text = "Yad keeps working with the screen off, but you can't see it or tap STOP from the notification.",
+        color = status.waitSoft, fg = status.wait,
+    ) {
+        TextButton(onClick = {
+            context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
+        }) { Text("Turn on") }
     }
 }
 
@@ -492,6 +526,7 @@ private fun HomeTab(s: UiState, vm: InferenceViewModel, onStart: (StartKind) -> 
     val connect = rememberConnect(s, vm)
 
     if (s.armbandLive) ContactWarning(s, recording = false)
+    if (s.armbandLive) NotificationsOffBanner()
     if (ready) LiveCard(s, vm)
 
     Panel {
