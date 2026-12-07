@@ -12,8 +12,13 @@ The users are wrapping up. Three phases, in order; anything else becomes "future
 2. **Polish the user view only** (done 6 Dec: 0.11.0 UI, 0.12.0 screen off, new icon; verified on the phone): style, Home, guided flows with gesture pictures/cues, remember
    the last person, update-vs-new model after a calibration, keep running with the screen off
    (foreground service). The engineering view stays as it is.
-3. **Report**: a .docx in English with the structure of the earlier report (Fill-Harmonic), built
-   from `REPORT_NOTES.md`, with figures and a demo video.
+3. **Report** (in progress, 7 Dec): a **separate Project B report** in Hebrew that continues report A
+   ("MyoHand", Technion ECE, CRML lab, supervisor Koby Kohai; the users' PDF is in
+   `tools/out/checks/report_final.pdf`). It recaps A so it stands alone, follows A's 8.2 future
+   directions, and has a chapter correcting A's claims (98% random split, "5 months", 8 windows/0.6).
+   Generator: `reports/project_B/build_report.py` + `make_figures.py` (python-docx, matplotlib; a venv in
+   /tmp). The .docx and the authors' IDs (`authors_local.txt`) are git-ignored (public repo).
+   Yellow [לאישור]/[תמונה] marks = for the users to confirm or add.
 
 
 
