@@ -1,15 +1,19 @@
 """Builds the Project B report (Hebrew, RTL) as a .docx.
 
-Run: python build_report.py <out.docx>   (needs python-docx; figures from make_figures.py in ./figures)
+Run: python build_report.py [out.docx]   (needs python-docx; figures from make_figures.py in ./figures)
 All numbers come from files_for_phone/REPORT_NOTES.md. Text marked [לאישור] is for the authors to
 confirm; [תמונה] marks a screenshot or photo to add.
+
+The table of contents is written out in full (every heading, linked to it), inside a Word TOC
+field: it reads correctly as soon as the file opens, and Word adds the page numbers on
+"Update table" (or when it offers to update fields on opening).
 """
+import re
 import sys
 from pathlib import Path
 from docx import Document
-from docx.enum.section import WD_SECTION
 from docx.enum.table import WD_TABLE_ALIGNMENT
-from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_COLOR_INDEX, WD_BREAK
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK, WD_COLOR_INDEX, WD_TAB_ALIGNMENT, WD_TAB_LEADER
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
@@ -17,13 +21,10 @@ from docx.shared import Cm, Pt, RGBColor
 HERE = Path(__file__).parent
 FIG = HERE / "figures"
 TEAL = RGBColor(0x00, 0x6A, 0x60)
+GREY = RGBColor(0x55, 0x55, 0x55)
 FONT = "Arial"
-
-doc = Document()
-sec = doc.sections[0]
-sec.page_height, sec.page_width = Cm(29.7), Cm(21.0)
-sec.left_margin = sec.right_margin = Cm(2.3)
-sec.top_margin = sec.bottom_margin = Cm(2.2)
+BODY = 11.5
+TEXT_WIDTH_CM = 21.0 - 2 * 2.3
 
 
 def insert_in_order(parent, el, before):
@@ -37,419 +38,577 @@ def insert_in_order(parent, el, before):
     return el
 
 
-# The section reads right to left.
-insert_in_order(sec._sectPr, OxmlElement("w:bidi"), ["w:rtlGutter", "w:docGrid", "w:printerSettings"])
+PPR_AFTER_BIDI = ["w:adjustRightInd", "w:snapToGrid", "w:spacing", "w:ind", "w:contextualSpacing", "w:mirrorIndents",
+                  "w:suppressOverlap", "w:jc", "w:textDirection", "w:textAlignment", "w:textboxTightWrap", "w:outlineLvl",
+                  "w:divId", "w:cnfStyle", "w:rPr", "w:sectPr", "w:pPrChange"]
 
 
-def rtl_par(p, align=WD_ALIGN_PARAGRAPH.RIGHT):
-    p.paragraph_format.alignment = align
-    pPr = p._p.get_or_add_pPr()
-    insert_in_order(pPr, OxmlElement("w:bidi"), ["w:adjustRightInd", "w:snapToGrid", "w:spacing", "w:ind", "w:contextualSpacing",
-                                                 "w:mirrorIndents", "w:suppressOverlap", "w:jc", "w:textDirection", "w:textAlignment",
-                                                 "w:textboxTightWrap", "w:outlineLvl", "w:divId", "w:cnfStyle", "w:rPr", "w:sectPr", "w:pPrChange"])
-    return p
+class Report:
+    """The document plus the list of headings (for the table of contents)."""
 
+    def __init__(self):
+        self.doc = Document()
+        self.headings = []          # (level, text, bookmark)
+        self.fig_no = 0
+        self.tab_no = 0
+        sec = self.doc.sections[0]
+        sec.page_height, sec.page_width = Cm(29.7), Cm(21.0)
+        sec.left_margin = sec.right_margin = Cm(2.3)
+        sec.top_margin, sec.bottom_margin = Cm(2.4), Cm(2.2)
+        insert_in_order(sec._sectPr, OxmlElement("w:bidi"), ["w:rtlGutter", "w:docGrid", "w:printerSettings"])
+        # "Page | n" at the top, as in report A.
+        hp = sec.header.paragraphs[0]
+        hp.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        self.run(hp.add_run("Page | "), 9, color=GREY)
+        self.run(self.field(hp, "PAGE"), 9, color=GREY)
 
-def style_run(r, size=11, bold=False, color=None, italic=False):
-    r.font.name = FONT
-    r.font.size = Pt(size)
-    r.bold = bold
-    r.italic = italic
-    if color is not None:
-        r.font.color.rgb = color
-    r.font.cs_bold = bold
-    r.font.rtl = True
-    rPr = r._r.get_or_add_rPr()
-    fonts = rPr.find(qn("w:rFonts"))
-    for k in ("w:ascii", "w:hAnsi", "w:cs"):
-        fonts.set(qn(k), FONT)
-    szcs = OxmlElement("w:szCs"); szcs.set(qn("w:val"), str(int(size * 2)))
-    rPr.find(qn("w:sz")).addnext(szcs)       # szCs comes right after sz
-    return r
+    # ---- low level ------------------------------------------------------------------------
+    @staticmethod
+    def rtl(p, align=WD_ALIGN_PARAGRAPH.RIGHT):
+        p.paragraph_format.alignment = align
+        insert_in_order(p._p.get_or_add_pPr(), OxmlElement("w:bidi"), PPR_AFTER_BIDI)
+        return p
 
+    @staticmethod
+    def run(r, size=BODY, bold=False, color=None):
+        r.font.name = FONT
+        r.font.size = Pt(size)
+        r.bold = bold
+        if color is not None:
+            r.font.color.rgb = color
+        r.font.cs_bold = bold
+        r.font.rtl = True
+        rPr = r._r.get_or_add_rPr()
+        fonts = rPr.find(qn("w:rFonts"))
+        for k in ("w:ascii", "w:hAnsi", "w:cs"):
+            fonts.set(qn(k), FONT)
+        szcs = OxmlElement("w:szCs"); szcs.set(qn("w:val"), str(int(size * 2)))
+        rPr.find(qn("w:sz")).addnext(szcs)
+        return r
 
-def add_text(p, text, size=11, bold=False, color=None):
-    """Text with **bold** spans and [לאישור …] / [תמונה …] highlighted for the authors."""
-    import re
-    for part in re.split(r"(\*\*.+?\*\*|\[לאישור[^\]]*\]|\[תמונה[^\]]*\])", text):
-        if not part:
-            continue
-        if part.startswith("**"):
-            style_run(p.add_run(part[2:-2]), size, True, color)
-        elif part.startswith("[לאישור") or part.startswith("[תמונה"):
-            r = style_run(p.add_run(part), size, bold, color)
-            r.font.highlight_color = WD_COLOR_INDEX.YELLOW
+    def text(self, p, text, size=BODY, bold=False, color=None):
+        """Text with **bold** spans; [לאישור …] / [תמונה …] highlighted for the authors."""
+        for part in re.split(r"(\*\*.+?\*\*|\[לאישור[^\]]*\]|\[תמונה[^\]]*\])", text):
+            if not part:
+                continue
+            if part.startswith("**"):
+                self.run(p.add_run(part[2:-2]), size, True, color)
+            elif part.startswith("[לאישור") or part.startswith("[תמונה"):
+                self.run(p.add_run(part), size, bold, color).font.highlight_color = WD_COLOR_INDEX.YELLOW
+            else:
+                self.run(p.add_run(part), size, bold, color)
+
+    @staticmethod
+    def field(p, code, shown="1"):
+        r = p.add_run()
+        for kind in ("begin", "instr", "separate", "text", "end"):
+            if kind == "instr":
+                el = OxmlElement("w:instrText"); el.set(qn("xml:space"), "preserve"); el.text = f" {code} "
+            elif kind == "text":
+                el = OxmlElement("w:t"); el.text = shown
+            else:
+                el = OxmlElement("w:fldChar"); el.set(qn("w:fldCharType"), kind)
+            r._r.append(el)
+        return r
+
+    @staticmethod
+    def fld_char(p, kind):
+        r = p.add_run(); el = OxmlElement("w:fldChar"); el.set(qn("w:fldCharType"), kind); r._r.append(el)
+        return r
+
+    # ---- blocks ---------------------------------------------------------------------------
+    def P(self, text, size=BODY, align=WD_ALIGN_PARAGRAPH.JUSTIFY, after=8):
+        p = self.rtl(self.doc.add_paragraph(), align)
+        p.paragraph_format.space_after = Pt(after)
+        p.paragraph_format.line_spacing = 1.3
+        self.text(p, text, size)
+        return p
+
+    def H(self, text, level=1, new_page=None):
+        if new_page if new_page is not None else level == 1:
+            self.doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+        p = self.rtl(self.doc.add_heading("", level))
+        mark = f"_Toc{len(self.headings) + 1:04d}"
+        start = OxmlElement("w:bookmarkStart"); start.set(qn("w:id"), str(len(self.headings) + 1)); start.set(qn("w:name"), mark)
+        p._p.append(start)
+        self.run(p.add_run(text), {1: 17, 2: 13.5, 3: 12}[level], True, TEAL)
+        end = OxmlElement("w:bookmarkEnd"); end.set(qn("w:id"), str(len(self.headings) + 1)); p._p.append(end)
+        p.paragraph_format.space_before = Pt(6 if level == 1 else 12)
+        p.paragraph_format.space_after = Pt(8)
+        self.headings.append((level, text, mark))
+        return p
+
+    def B(self, items, numbered=False):
+        for t in items:
+            p = self.rtl(self.doc.add_paragraph(style="List Number" if numbered else "List Bullet"))
+            p.paragraph_format.space_after = Pt(4)
+            p.paragraph_format.line_spacing = 1.25
+            self.text(p, t)
+
+    def caption(self, kind, text):
+        if kind == "איור":
+            self.fig_no += 1; n = self.fig_no
         else:
-            style_run(p.add_run(part), size, bold, color)
+            self.tab_no += 1; n = self.tab_no
+        cap = self.rtl(self.doc.add_paragraph(), WD_ALIGN_PARAGRAPH.CENTER)
+        cap.paragraph_format.space_after = Pt(12)
+        self.text(cap, f"{kind} {n}: {text}", 9.5, color=GREY)
+        return n
 
+    def T(self, header, rows, caption, widths=None):
+        t = self.doc.add_table(rows=1, cols=len(header))
+        t.style = "Table Grid"
+        t.alignment = WD_TABLE_ALIGNMENT.CENTER
+        insert_in_order(t._tbl.tblPr, OxmlElement("w:bidiVisual"),
+                        ["w:tblStyleRowBandSize", "w:tblStyleColBandSize", "w:tblW", "w:jc", "w:tblCellSpacing", "w:tblInd",
+                         "w:tblBorders", "w:shd", "w:tblLayout", "w:tblCellMar", "w:tblLook"])
+        for c, h in zip(t.rows[0].cells, header):
+            self.text(self.rtl(c.paragraphs[0], WD_ALIGN_PARAGRAPH.CENTER), h, 10, True, RGBColor(0xFF, 0xFF, 0xFF))
+            shd = OxmlElement("w:shd"); shd.set(qn("w:val"), "clear"); shd.set(qn("w:fill"), "006A60")
+            c._tc.get_or_add_tcPr().append(shd)
+        for i, row in enumerate(rows):
+            cells = t.add_row().cells
+            for c, v in zip(cells, row):
+                self.text(self.rtl(c.paragraphs[0], WD_ALIGN_PARAGRAPH.CENTER), str(v), 10)
+                if i % 2:
+                    shd = OxmlElement("w:shd"); shd.set(qn("w:val"), "clear"); shd.set(qn("w:fill"), "EEF5F3")
+                    c._tc.get_or_add_tcPr().append(shd)
+        if widths:
+            for row in t.rows:
+                for c, w in zip(row.cells, widths):
+                    c.width = Cm(w)
+        return self.caption("טבלה", caption)
 
-def P(text, size=11, space=6, align=WD_ALIGN_PARAGRAPH.JUSTIFY):
-    p = rtl_par(doc.add_paragraph(), align)
-    p.paragraph_format.space_after = Pt(space)
-    p.paragraph_format.line_spacing = 1.15
-    add_text(p, text, size)
-    return p
+    def F(self, name, caption, width=15.5):
+        p = self.doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.keep_with_next = True
+        p.add_run().add_picture(str(FIG / f"{name}.png"), width=Cm(width))
+        return self.caption("איור", caption)
 
-
-def H(text, level=1):
-    p = rtl_par(doc.add_heading("", level))
-    style_run(p.add_run(text), {1: 16, 2: 13, 3: 11.5}[level], True, TEAL)
-    p.paragraph_format.space_before = Pt(14 if level == 1 else 10)
-    p.paragraph_format.space_after = Pt(6)
-    return p
-
-
-def B(items, numbered=False):
-    for i, t in enumerate(items, 1):
-        p = rtl_par(doc.add_paragraph(style="List Number" if numbered else "List Bullet"))
-        p.paragraph_format.space_after = Pt(3)
-        add_text(p, t)
-
-
-def T(header, rows, caption=None, widths=None):
-    t = doc.add_table(rows=1, cols=len(header))
-    t.style = "Table Grid"
-    t.alignment = WD_TABLE_ALIGNMENT.CENTER
-    insert_in_order(t._tbl.tblPr, OxmlElement("w:bidiVisual"),     # first column on the right
-                    ["w:tblStyleRowBandSize", "w:tblStyleColBandSize", "w:tblW", "w:jc", "w:tblCellSpacing", "w:tblInd", "w:tblBorders",
-                     "w:shd", "w:tblLayout", "w:tblCellMar", "w:tblLook"])
-    for c, h in zip(t.rows[0].cells, header):
-        p = rtl_par(c.paragraphs[0], WD_ALIGN_PARAGRAPH.CENTER)
-        add_text(p, h, 9.5, bold=True, color=RGBColor(0xFF, 0xFF, 0xFF))
-        shd = OxmlElement("w:shd"); shd.set(qn("w:val"), "clear"); shd.set(qn("w:fill"), "006A60")
+    def placeholder(self, text):
+        t = self.doc.add_table(rows=1, cols=1); t.alignment = WD_TABLE_ALIGNMENT.CENTER
+        c = t.rows[0].cells[0]; c.width = Cm(14)
+        shd = OxmlElement("w:shd"); shd.set(qn("w:val"), "clear"); shd.set(qn("w:fill"), "FFF6D5")
         c._tc.get_or_add_tcPr().append(shd)
-    for row in rows:
-        cells = t.add_row().cells
-        for c, v in zip(cells, row):
-            add_text(rtl_par(c.paragraphs[0], WD_ALIGN_PARAGRAPH.CENTER), str(v), 9.5)
-    if widths:
-        for row in t.rows:
-            for c, w in zip(row.cells, widths):
-                c.width = Cm(w)
-    if caption:
-        cap = rtl_par(doc.add_paragraph(), WD_ALIGN_PARAGRAPH.CENTER)
-        add_text(cap, caption, 9, color=RGBColor(0x55, 0x55, 0x55))
-    else:
-        doc.add_paragraph()
+        p = self.rtl(c.paragraphs[0], WD_ALIGN_PARAGRAPH.CENTER)
+        p.paragraph_format.space_before = p.paragraph_format.space_after = Pt(28)
+        self.text(p, f"[תמונה: {text}]", 10.5)
+        self.doc.add_paragraph()
+
+    def box(self, title, lines):
+        """A shaded "in short" box, for readers who skim."""
+        t = self.doc.add_table(rows=1, cols=1); t.alignment = WD_TABLE_ALIGNMENT.CENTER
+        c = t.rows[0].cells[0]; c.width = Cm(TEXT_WIDTH_CM)
+        shd = OxmlElement("w:shd"); shd.set(qn("w:val"), "clear"); shd.set(qn("w:fill"), "E3F4F0")
+        c._tc.get_or_add_tcPr().append(shd)
+        p = self.rtl(c.paragraphs[0]); self.text(p, title, 11, True, TEAL)
+        for ln in lines:
+            q = self.rtl(c.add_paragraph()); q.paragraph_format.space_after = Pt(2); self.text(q, "• " + ln, 10.5)
+        self.doc.add_paragraph()
+
+    def page_break(self):
+        self.doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+
+    def toc(self, headings):
+        """The full list, linked to each heading, wrapped in a TOC field (Word adds page numbers on update)."""
+        if not headings:          # first pass: the list isn't known yet
+            return
+        first = True
+        for level, text, mark in headings:
+            p = self.rtl(self.doc.add_paragraph())
+            p.paragraph_format.space_after = Pt(3 if level == 2 else 5)
+            p.paragraph_format.tab_stops.add_tab_stop(Cm(TEXT_WIDTH_CM), WD_TAB_ALIGNMENT.END, WD_TAB_LEADER.DOTS)
+            if level == 2:
+                p.paragraph_format.first_line_indent = Cm(0.8)
+            if first:
+                self.fld_char(p, "begin")
+                r = p.add_run(); it = OxmlElement("w:instrText"); it.set(qn("xml:space"), "preserve")
+                it.text = ' TOC \\o "1-2" \\h \\z \\u '; r._r.append(it)
+                self.fld_char(p, "separate")
+                first = False
+            link = OxmlElement("w:hyperlink"); link.set(qn("w:anchor"), mark); link.set(qn("w:history"), "1")
+            p._p.append(link)
+            r = p.add_run(); self.run(r, 11.5 if level == 1 else 11, level == 1); r.text = text
+            link.append(r._r)
+            r = p.add_run("\t"); self.run(r, 11); link.append(r._r)
+            pr = self.field(p, f"PAGEREF {mark} \\h", shown=" "); self.run(pr, 11); link.append(pr._r)
+        self.fld_char(p, "end")
 
 
-def F(name, caption, width=15.5):
-    p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p.add_run().add_picture(str(FIG / f"{name}.png"), width=Cm(width))
-    cap = rtl_par(doc.add_paragraph(), WD_ALIGN_PARAGRAPH.CENTER)
-    add_text(cap, caption, 9, color=RGBColor(0x55, 0x55, 0x55))
+def build(R, ids, headings_for_toc):
+    P, H, B, T, F = R.P, R.H, R.B, R.T, R.F
+
+    # ---- title page ---------------------------------------------------------------------------
+    for t, s in [("Technion – Israel Institute of Technology", 13), ("Faculty of Electrical & Computer Engineering", 12),
+                 ("Control Robotics and Machine Learning Laboratory", 12)]:
+        R.text(R.rtl(R.doc.add_paragraph(), WD_ALIGN_PARAGRAPH.CENTER), t, s)
+    R.doc.add_paragraph()
+    R.text(R.rtl(R.doc.add_paragraph(), WD_ALIGN_PARAGRAPH.CENTER), "MyoHand – פרויקט B", 28, True, TEAL)
+    R.text(R.rtl(R.doc.add_paragraph(), WD_ALIGN_PARAGRAPH.CENTER), "מהמעבדה לכיס: שליטה ביד תותבת באמצעות EMG, כולה על טלפון חכם", 14)
+    R.text(R.rtl(R.doc.add_paragraph(), WD_ALIGN_PARAGRAPH.CENTER),
+           "המשך לדוח פרויקט A (MyoHand). מומלץ לקרוא קודם את דוח A, אך דוח זה עומד בפני עצמו.", 10.5, color=GREY)
+    p = R.doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.add_run().add_picture(str(FIG / "icon.png"), width=Cm(4.5))
+    for t, b in [("מגישים", True), (f"גיא קעטבי Guy Katabi {ids[0]}".strip(), False), (f"תומר אוחיון Tomer Ohayon {ids[1]}".strip(), False),
+                 ("", False), ("מנחה", True), ("קובי כוחיי Koby Kohai", False), ("", False), ("[לאישור: תאריך הגשה]", False)]:
+        R.text(R.rtl(R.doc.add_paragraph(), WD_ALIGN_PARAGRAPH.CENTER), t, 12.5, b)
+
+    # ---- table of contents ----------------------------------------------------------------------
+    R.page_break()
+    R.text(R.rtl(R.doc.add_paragraph()), "תוכן עניינים", 17, True, TEAL)
+    R.toc(headings_for_toc)
+    R.P("מספרי העמודים מתמלאים ב-Word: לחיצה ימנית על תוכן העניינים ← \"עדכן שדה\" ← \"עדכן את כל הטבלה\".", 9, after=2)
+
+    # ---- abstract -----------------------------------------------------------------------------
+    H("תקציר")
+    P("בפרויקט A (MyoHand) בנינו מערכת שמאפשרת לשלוט ביד תותבת של עמותת Haifa3D באמצעות אותות EMG, כלומר הפעילות החשמלית של שרירי האמה. "
+      "צמיד MindRove שמונח על האמה קולט את האותות, Raspberry Pi 5 מסנן אותם ומסווג אותם באמצעות רשת עמוקה שאומנה מראש (NaviFlame) "
+      "ומסווג אישי קטן, והפקודה נשלחת ליד ב-Bluetooth. בסוף פרויקט A המערכת עבדה, אך היא דרשה מחשב עם מסך ומקלדת כדי לפעול, "
+      "הגיבה בתוך שנייה עד שתיים, ונבדקה בעיקר על חלונות שנלקחו מאותן הקלטות שעליהן אומנה.")
+    P("בפרויקט B העברנו את המערכת כולה לטלפון אנדרואיד רגיל (Samsung Galaxy S23 FE), שהוא כעת המעבד היחיד: הוא קולט את הצמיד ב-WiFi, "
+      "מריץ את אותה רשת ואת אותו מסווג, ושולט ביד ב-Bluetooth Low Energy. לפני כל שינוי הוכחנו שהטלפון מחשב בדיוק את מה שחישב ה-Pi "
+      "(סטיות של מיליונית ואפס החלטות שונות). אחר כך ניצלנו את העובדה שהטלפון תמיד זמין כדי לבדוק את המערכת ביושר: בשימוש אמיתי, "
+      "על נתונים שהמודל לא ראה, ביום אחר.")
+    P("הבדיקות האלו שינו את התמונה. הדיוק של כ-98% שדווח בפרויקט A נמדד על חלונות שכמעט זהים לחלונות האימון; על נתונים חדשים, ביום אחר, "
+      "אותם מודלים הגיעו ל-46% עד 74% בלבד. בעקבות זאת פיתחנו קליברציה קצרה ואימון מלא על הטלפון עצמו, דקה עד שלוש דקות של הקלטה מודרכת, "
+      "שמחזירים את הדיוק ל-88% עד 100%. משתמשת חדשה, שאינה מהמפתחים, הגיעה ל-100% מיד אחרי ההקלטה הראשונה שלה, בלי שום מחשב.")
+    P("בנוסף פיתחנו כלל החלטה מהיר יותר (תגובה חציונית של 1.4 שניות במקום 1.6), זיהוי אוטומטי של אלקטרודה שאיבדה מגע עם העור, "
+      "תמיכה בשתי גרסאות של יד Haifa3D, מחוות אצבעות, ואפליקציה ידידותית שכל אדם יכול להפעיל לבד ושממשיכה לעבוד גם כשהמסך כבוי "
+      "והטלפון בכיס. הדוח מתאר את המעבר, את הבדיקות ואת הממצאים, ומעדכן במפורש את טענות דוח A שלא החזיקו.")
+    R.box("בקצרה", ["הטלפון מחליף את ה-Pi ואת המחשב: אותה רשת, אותן תוצאות.",
+                    "הדיוק האמיתי נמדד רק על נתונים חדשים: 46%–74% בלי קליברציה, 88%–100% אחריה.",
+                    "קליברציה של דקה על הטלפון היא חלק מהשימוש היומיומי.",
+                    "אפליקציה אחת לכל אדם: הקלטה, אימון, בדיקה ושליטה ביד."])
+
+    # ---- 1. introduction ----------------------------------------------------------------------
+    H("1. מבוא והקשר לפרויקט A")
+    H("1.1 על הדוח", 2, new_page=False)
+    P("דוח זה מתאר את פרויקט B, ההמשך הישיר של פרויקט A (MyoHand) [1]. הבעיה, המוטיבציה וסקירת הספרות זהות לאלו של פרויקט A, "
+      "ולכן הן מובאות כאן בקצרה בלבד. קורא שמעוניין ברקע המלא, בסקירת הפתרונות הקיימים (תותבות סטטיות, מכניות וחכמות) ובארכיטקטורת "
+      "הרשת העמוקה, מופנה לדוח A, פרקים 2–6. עם זאת, הדוח בנוי כך שגם מי שלא קרא את דוח A יוכל להבין את המערכת ואת התרומה של פרויקט B: "
+      "פרק 2 מסכם את כל מה שנבנה בפרויקט A, ופרק 7 מסביר אילו מסקנות של פרויקט A השתנו.")
+    H("1.2 הבעיה", 2, new_page=False)
+    P("קטיעת יד, מתאונה, מפציעה או מלידה, פוגעת ביכולת לבצע פעולות יומיומיות בסיסיות: אחיזה, כתיבה, הרמת חפצים. "
+      "הפתרונות הקיימים מתחלקים לשניים. תותבות פשוטות, סטטיות או מכניות, זולות ועמידות, אבל כמעט אינן מאפשרות שליטה. תותבות חכמות "
+      "מאפשרות תנועות מגוונות, אבל הן יקרות ומורכבות לתפעול. מאז מלחמת חרבות ברזל גדל מספר קטועי הגפיים, והצורך בפתרון זול, אמין ופשוט "
+      "גבר.")
+    P("עמותת Haifa3D מייצרת ידיים רובוטיות מודפסות בתלת-ממד, בהתאמה אישית וללא עלות. אך השליטה בהן נעשית כיום באפליקציה בטלפון "
+      "(איור 1): המשתמש בוחר בטלפון מה היד תעשה. משמעות הדבר היא שכדי להפעיל את היד התותבת הוא צריך את היד השנייה, וזה אינו מעשי בשימוש "
+      "יומיומי. MyoHand מחליף את האפליקציה בכוונת המשתמש עצמו: אותות EMG משרירי האמה הקטועה מתורגמים בזמן אמת לפקודות ליד.")
+    F("fig_haifa_app", "השליטה ביד Haifa3D כיום: האפליקציה של העמותה (מסך \"שליטה חיה\"), מתוך המאגר הציבורי שלה [3]", 5.0)
+    H("1.3 מה פרויקט B מוסיף", 2, new_page=False)
+    P("בסוף דוח A הוצעו חמישה כיווני המשך (סעיף 8.2 שם). פרויקט B יצא מהם, ובמהלך העבודה התווספו נושאים שלא נצפו מראש: בדיקה כנה "
+      "של הדיוק, שהתבררה כחשובה ביותר, תמיכה ביד החדשה של Haifa3D, ונוחות שימוש למשתמש שאינו מפתח. טבלה 1 מקשרת בין כל כיוון לבין "
+      "מה שנעשה בו ולפרק שבו הוא מתואר.")
+    T(["כיוון המשך בדוח A", "מה נעשה בפרויקט B", "פרק"],
+      [["1. הקטנת זמן התגובה", "כלל החלטה \"מהיר\" ומדידת זמן תגובה על הטלפון: 1.4 שנ' לעומת 1.6", "5.4, 6.6"],
+       ["2. הרחבת מחוות", "מחוות הצבעה ו\"שלום\" (POINT, PEACE), וזיהוי מגע אלקטרודות שהתגלה כחסם העיקרי", "5.5, 5.6, 6.7"],
+       ["3. שילוב מלא end-to-end", "אפליקציה אחת: קליטה, סיווג, אימון, בדיקה ושליטה ביד, גם עם מסך כבוי", "5.3, 5.8"],
+       ["4. בדיקות על אוכלוסייה רחבה", "משתמשת שלישית שאינה מהמפתחים: 100%; מודל אישי לכל אדם", "6.5"],
+       ["5. מיניאטוריזציה", "ה-Raspberry Pi הוחלף בטלפון שהמשתמש ממילא נושא", "4, 5.1"],
+       ["(חדש) בדיקה כנה", "ולידציה על נתונים שהמודל לא ראה, ובדיקה מודרכת על הטלפון", "6.1–6.3"],
+       ["(חדש) שתי ידיים", "תמיכה ביד Haifa3D הישנה ובבקר החדש (v2), לפי בחירה", "5.7"]],
+      "כיווני ההמשך מדוח A ומה נעשה בכל אחד בפרויקט B", widths=[4.5, 9, 2])
+
+    # ---- 2. reminder of project A -------------------------------------------------------------
+    H("2. תזכורת: המערכת בסוף פרויקט A")
+    P("פרק זה מסכם את מה שבנינו בפרויקט A, ככל שנדרש כדי להבין את פרויקט B. הפירוט המלא, כולל טבלת השכבות של הרשת והניסויים, "
+      "נמצא בדוח A, פרקים 4–7.")
+    H("2.1 רכיבי המערכת", 2, new_page=False)
+    B(["**צמיד MindRove** (איור 2): 8 אלקטרודות יבשות סביב האמה, 500 דגימות בשנייה בכל ערוץ. הצמיד פותח רשת WiFi משלו ומשדר עליה את הנתונים.",
+       "**Raspberry Pi 5**: מחשב קטן שקולט את הנתונים, מסנן, מחלק לחלונות, מסווג ושולח פקודה ליד. דרש מסך ומקלדת כדי להפעיל את התוכנה.",
+       "**יד Haifa3D**: יד מודפסת בתלת-ממד עם מנוע לכל אחת מארבע האצבעות ומנוע לסיבוב שורש כף היד. מקבלת פקודות ב-Bluetooth Low Energy."])
+    F("fig_armband", "צמיד MindRove על האמה", 6.5)
+    H("2.2 המחוות", 2, new_page=False)
+    P("המערכת מזהה חמש מחוות בסיסיות (איור 3): מנוחה (אין פעולה), אגרוף (סגירת היד), פתיחת היד, וסיבוב השורש ימינה ושמאלה. "
+      "בפרויקט A נוסתה גם הצבעה באצבע אחת כמחווה שישית, אך היא לא הייתה אמינה מספיק ונשארה אופציונלית. בפרויקט B נוספו הצבעה ו\"שלום\" "
+      "(אצבע מורה ואמה) כמחוות 6 ו-7 (סעיף 5.6).")
+    F("fig_gestures", "המחוות: חמש הבסיסיות ומחוות ההצבעה (צילומים מתוך הקלטות הפרויקט)", 16)
+    R.placeholder("צילום של מחוות \"שלום\" (אצבע מורה ואמה מורמות)")
+    H("2.3 שרשרת העיבוד", 2, new_page=False)
+    P("כל דגימה עוברת שלושה מסננים דיגיטליים: מעביר גבוהים ב-4.5 הרץ, שמסיר את קו הבסיס הנודד; מסנן חריץ ב-50 הרץ, שמסיר את הפרעת "
+      "רשת החשמל; ומעביר נמוכים ב-100 הרץ. האות המסונן נחתך לחלונות של 100 דגימות, כלומר 0.2 שניות. איור 4 מראה חלון אחד לכל מחווה: "
+      "במנוחה כל הערוצים שקטים, ובכל מחווה אחרת קבוצת ערוצים אחרת פעילה. זה המידע שהמסווג לומד להבחין בו.")
+    F("fig_emg", "חלון אחד (0.2 שנ') של EMG מסונן לכל מחווה, 8 ערוצים (מתוך הקלטת האימון של תומר מפרויקט A)", 16)
+    P("כל חלון נכנס לרשת הקונבולוציה NaviFlame של MindRove [5], שאומנה מראש על 13 מחוות ועל אנשים רבים, ונשארת קפואה. "
+      "הפלט אינו נלקח משכבת הסיווג שלה אלא משכבה פנימית (dense_8), שמייצרת ייצוג של 1024 מספרים. אליו מצורפים שני מאפיינים פשוטים: "
+      "עוצמה (mag, ממוצע ה-RMS) ואסימטריה (asym). 1026 המספרים עוברים נרמול ונכנסים למסווג MLP קטן (שכבות של 32 ו-16 נוירונים, הפעלת tanh), "
+      "שמאומן לכל משתמש בנפרד על הקלטה שלו. זו גישת transfer learning: הרשת הגדולה משותפת לכולם, ורק המסווג הקטן אישי, ולכן ההתאמה "
+      "לאדם חדש מהירה.")
+    P("ההחלטה אינה נלקחת מחלון בודד: ההסתברויות של כמה חלונות רצופים ממוצעות, ופקודה נשלחת רק אם הביטחון עובר סף. כך נמנעות תנועות "
+      "שגויות מחלון רועש אחד, במחיר של זמן המתנה.")
+    H("2.4 מה דווח בסוף פרויקט A", 2, new_page=False)
+    B(["דיוק של כ-98% ומעלה על קבוצת הולידציה: 20% מהחלונות, שנבחרו באקראי.",
+       "זמן תגובה של שנייה עד שתיים מהמחווה ועד תנועת היד.",
+       "מודלים שהמשיכו לעבוד היטב גם אחרי חמישה חודשים ויותר.",
+       "המערכת רצה על Pi עם מסך ומקלדת, והייתה איטית יותר מאשר ב-Windows."])
+    P("בפרק 7 נחזור לשלוש הטענות הראשונות: הבדיקות של פרויקט B הראו שחלקן היו אופטימיות, ומה למדנו מכך.")
+
+    # ---- 3. goals -----------------------------------------------------------------------------
+    H("3. מטרות פרויקט B ודרישות")
+    P("**מטרת העל:** להפוך את MyoHand ממערכת מעבדה למערכת שאדם יכול לקחת איתו. הטלפון הוא המעבד היחיד, והמשתמש יכול להפעיל, לאמן "
+      "ולבדוק את המערכת בעצמו, בלי מחשב ובלי מפתח לידו.")
+    P("מטרה זו פורקה לדרישות הבאות, שכל אחת מהן נבדקה בהמשך:")
+    B(["**נכונות לפני הכול:** הטלפון חייב לחשב בדיוק את מה שחישב ה-Pi. רק אחרי שזה הוכח מותר לשפר.",
+       "**אמינות אמיתית:** למדוד דיוק על נתונים חדשים, ביום אחר, ולא על חלונות מאותה הקלטה.",
+       "**התאמה אישית מהירה:** קליברציה של דקה ואימון מלא על הטלפון, בלי מחשב.",
+       "**זמן תגובה:** לקצר את ההמתנה בלי להוסיף תנועות שגויות.",
+       "**בטיחות:** כפתור STOP שעוצר מיד, שליטה ידנית שתמיד זמינה, והגנה מפני שידורים זרים.",
+       "**שימושיות:** ממשק שמבין כל אדם, ומצב הנדסי נפרד למפתחים.",
+       "**אילוצים:** הרשת העמוקה (NaviFlame) נשארת, כי היא הרעיון של הפרויקט; קושחת הידיים אינה שלנו ואינה משתנה."])
+    P("שתי החלטות עבודה ליוו את כל הפרויקט. ראשית, כל רעיון לשיפור נבדק קודם במחשב על הקלטות קיימות, ורק אחר כך נבנה בטלפון. "
+      "שנית, כל בדיקה על חומרה מסתיימת במספר שנקרא מהמסך של הטלפון, כדי שהתוצאות יהיו של המערכת עצמה ולא של סקריפט חיצוני.")
+
+    # ---- 4. system ----------------------------------------------------------------------------
+    H("4. המערכת החדשה")
+    P("המבנה הכללי נשמר, צמיד ← עיבוד ← יד, אך יחידת העיבוד היא כעת טלפון אנדרואיד (איור 5). הטלפון קולט את הצמיד ב-WiFi, מריץ את "
+      "כל שרשרת העיבוד, מאמן את המסווג האישי, ומדבר עם אחת משתי ידיים ב-BLE. אותו טלפון הוא גם הממשק: המשתמש רואה בו מה המערכת "
+      "מזהה, יכול לעצור אותה, ולהקליט ולאמן את עצמו.")
+    F("fig_system", "המערכת בפרויקט B: הטלפון מבצע את כל העיבוד, האימון והשליטה", 16)
+    P("**למה טלפון, ולמה אנדרואיד.** ה-Pi דרש מסך, מקלדת והתקנה, והיה איטי. טלפון נמצא תמיד אצל המשתמש, יש בו מסך מגע לשליטה ידנית, "
+      "והוא מהיר יותר. אנדרואיד ולא iOS: ל-MindRove יש ערכת פיתוח לאנדרואיד בלבד, ו-iOS מגביל עבודה ברקע עם Bluetooth ו-WiFi ומחייב "
+      "חשבון מפתח בתשלום כדי להתקין אפליקציה.")
+    P("**מבנה הקוד.** הקוד כתוב ב-Kotlin ומחולק לשניים. ליבת העיבוד (מסננים, חלונות, מאפיינים, מסווג, כללי החלטה, אימון, פרוטוקולי "
+      "הידיים) היא מודול נפרד שאינו תלוי באנדרואיד, ולכן נבדק במחשב: 61 בדיקות יחידה רצות בכל בנייה. האפליקציה עוטפת את הליבה: "
+      "קליטה מהצמיד, הרשת ב-TFLite, Bluetooth והממשק.")
+    T(["", "פרויקט A", "פרויקט B"],
+      [["יחידת עיבוד", "Raspberry Pi 5 + מסך ומקלדת", "טלפון Galaxy S23 FE"],
+       ["קליטת הצמיד", "MindRove SDK (BoardShim)", "מפענח משלנו לחבילות WUA2, עם סינון שולח"],
+       ["הרשת העמוקה", "Keras", "TFLite, אותן תוצאות (סטייה ≤ 1.1·10⁻⁶)"],
+       ["אימון המסווג", "במחשב (sklearn)", "על הטלפון (L-BFGS שכתבנו), דקות ספורות"],
+       ["כלל החלטה", "ממוצע קבוצות של חלונות", "\"יציב\" (קבוצות) או \"מהיר\" (הסכמה רצופה)"],
+       ["בדיקת דיוק", "ולידציה אקראית", "בדיקה מודרכת על הטלפון, על נתונים חדשים"],
+       ["ידיים", "Haifa3D v1", "v1 וגם הבקר החדש v2"],
+       ["ממשק", "סקריפטים", "אפליקציה למשתמש + מצב הנדסי"]],
+      "פרויקט A מול פרויקט B", widths=[3.5, 5.5, 6.5])
+
+    # ---- 5. implementation --------------------------------------------------------------------
+    H("5. מימוש")
+    H("5.1 העברה לטלפון והוכחת התאמה", 2, new_page=False)
+    P("לפני כל שיפור רצינו לוודא שהטלפון אינו משנה דבר, כי אחרת כל הבדל בתוצאות יכול היה לנבוע מטעות בהעברה. השיטה היא \"וקטורים "
+      "מוזהבים\" (איור 6): סקריפטים בפייתון מריצים את הקוד של ה-Pi עצמו ושומרים זוגות של קלט ופלט לכל שלב, ובדיקות היחידה ב-Kotlin "
+      "חייבות לשחזר אותם. כדי לוודא שהבדיקות עצמן תופסות שגיאות, שתלנו בכוונה באגים בקוד ובדקנו שהבדיקות אכן נכשלות.")
+    F("fig_golden", "הוכחת ההתאמה בין הטלפון ל-Pi: וקטורים מוזהבים מהקוד של ה-Pi, ובדיקות שחייבות לשחזר אותם", 15)
+    P("המודלים לא אומנו מחדש: המסווגים יוצאו כקובצי JSON, והרשת הומרה ל-TFLite (19.3MB). שכבות ההגברה שבהן השתמשו באימון המקורי "
+      "אינן פעילות בזמן ריצה, ולכן הוסרו. טבלה 3 מסכמת את ההתאמה בכל שלב.")
+    T(["שלב", "טלפון מול Pi"],
+      [["מסננים", "זהים לחלוטין (הפרש 0.0)"], ["מאפיינים סקלריים", "≤ 1.5·10⁻⁷ יחסי"],
+       ["רשת CNN (TFLite מול Keras, 20,250 חלונות)", "≤ 1.1·10⁻⁶ יחסי, 0 תחזיות שונות"], ["מסווג MLP", "≤ 6.6·10⁻¹¹"],
+       ["החלטות והבתים שנשלחים ליד", "זהים"]],
+      "התאמת החישוב בטלפון לחישוב ב-Pi", widths=[8, 6])
+    P("בנוסף, בכל הפעלה של האפליקציה רצה בדיקה עצמית על הטלפון עצמו (השגיאה שנמדדה: 8.4·10⁻⁷). הרצה חוזרת של הקלטה דרך כל השרשרת "
+      "בטלפון נתנה 99.6% חלונות נכונים, ו-100% החלטות נכונות בכל מקום שבו הוחזקה מחווה אחת.")
+    H("5.2 ממצאים בדרך", 2, new_page=False)
+    P("ההעברה חשפה כמה דברים שלא היו ידועים בסוף פרויקט A:")
+    B(["**שתי גרסאות של המאפיינים הסקלריים.** אחד המודלים מפרויקט A אומן עם RMS על פני הזמן (לכל ערוץ), והאחרים עם RMS על פני הערוצים "
+       "(לכל דגימת זמן), כי הקוד שונה באמצע האימונים. הזנת הגרסה הלא נכונה הורידה את הדיוק מ-99.7% ל-86.7%. כל מודל שומר כעת איזו גרסה "
+       "הוא צריך. כתוצאה מכך, ה\"אסימטריה\" ברוב המודלים מחושבת בפועל בין דגימות זמן ולא בין צדי האמה, כפי שתואר בדוח A.",
+       "**ספריית מתמטיקה שגויה במחשב הפיתוח.** ספריית OpenBLAS של numpy 1.23.5 מחזירה מכפלות מטריצה שגויות על מעבדי Intel Sapphire Rapids. "
+       "גילינו זאת כשהוקטורים המוזהבים לא הסתדרו, עקפנו את הבעיה והוספנו בדיקה עצמית שמזהה אותה.",
+       "**פורמט החבילות של הצמיד.** הקושחה של הצמיד שלנו שולחת חבילות WUA2 של 216 בתים, שערכת הפיתוח של MindRove לאנדרואיד אינה מכירה. "
+       "את המבנה קראנו מספריית הפייתון של MindRove וכתבנו מפענח משלנו. התברר גם שהצמיד משדר למכשיר אחד בלבד, שנקבע ברגע ההדלקה.",
+       "**אבטחה.** ערכת הפיתוח מאזינה בכל ממשקי הרשת, כולל הרשת הסלולרית, כך ששידור מזויף מבחוץ יכול היה להזיז את היד. האפליקציה פותחת "
+       "את השקע בעצמה: WiFi בלבד, רק מתת-הרשת של הצמיד, ורק מהשולח הראשון. כל השאר נזרק ונספר."])
+    H("5.3 קליברציה ואימון על הטלפון", 2, new_page=False)
+    P("הממצא המרכזי של פרויקט B (פרק 6) הוא שמודל מאבד דיוק כשהצמיד מולבש מחדש, ואפילו אחרי שעה של שימוש. לכן הטלפון צריך לדעת לאמן "
+      "בעצמו, מהר ובלי מחשב. התהליך:")
+    B(["**הקלטה מודרכת:** המסך מבקש כל מחווה בתורה, 10 שניות כל אחת, עם ספירה לאחור, צפצוף ורטט בכל מעבר. מודל חדש: שלושה סבבים עם "
+       "הפסקות קצרות (כ-3 דקות). קליברציה מהירה: סבב אחד (כדקה).",
+       "**חלונות לאימון:** חלון של 200 מ\"ש כל 100 מ\"ש, רק כשהוא כולו בתוך מחווה אחת, ובלי השנייה הראשונה של כל מחווה, שבה היד עוד "
+       "בתנועה. הקלטה מלאה נותנת כ-1,335 חלונות.",
+       "**אימון:** אותו מסווג כמו בפרויקט A (32-16, tanh, רגולריזציה 0.01), באלגוריתם L-BFGS [8] שכתבנו ב-Kotlin, 300 איטרציות. על אותם "
+       "נתונים הוא מגיע לדיוק של sklearn (93% מול 94%), ומודל שאומן בטלפון נותן במחשב אותן הסתברויות. המאפיינים של כל הקלטה נשמרים, "
+       "כך שאימון חוזר אינו מריץ שוב את הרשת.",
+       "**ציון כן:** לפני האימון, המודל הקודם נבדק על ההקלטה החדשה, שהוא מעולם לא ראה, והציון מוצג למשתמש."])
+    P("**שושלות מודלים** (איור 7). הקלטה מלאה מתחילה מודל חדש מאותה הקלטה בלבד. קליברציה נבנית על מודל שהמשתמש בוחר: ההקלטות שלו ועוד "
+      "ההקלטה החדשה. לעולם לא מערבבים נתונים של אנשים שונים או של קבוצות מחוות שונות. לכל מודל שם שהמשתמש בוחר, ומודלים קיימים לא נדרסים, "
+      "כך שאפשר תמיד לחזור למודל קודם.")
+    F("fig_lineage", "שושלת מודלים: הקלטה מלאה מתחילה מודל, וכל קליברציה מוסיפה הקלטה ויוצרת מודל חדש", 15)
+    H("5.4 כלל ההחלטה וזמן התגובה", 2, new_page=False)
+    P("מדידה במחשב (סעיף 6.6) הראתה שרוב זמן התגובה נובע מכלל ההחלטה ולא מהרשת: ב-Pi ההחלטה התקבלה רק בסוף קבוצה שלמה של חלונות. "
+      "מאחר שהרשת העמוקה נשארת, השיפור נעשה בכלל ההחלטה. באפליקציה יש שני כללים (איור 8):")
+    B(["**יציב (Groups):** ממוצע של N חלונות, החלטה אחת בסוף כל קבוצה, כמו ב-Pi. בשימוש: N=4, כלומר החלטה כל 0.8 שניות.",
+       "**מהיר (Fast):** החלטה אחרי כל חלון, ברגע ש-3 החלונות האחרונים מסכימים על אותה מחווה וכל אחד מהם מעל הסף. אין המתנה לסוף קבוצה. "
+       "\"שומר מעבר\" מבקש חלון אחד נוסף במעבר ישיר בין שתי מחוות תנועה, כדי שמחווה שרק חולפת בדרך (למשל פתיחה בדרך לאגרוף) לא תזיז את היד. "
+       "פקודה נשלחת רק כשההחלטה משתנה, כדי לא להציף את היד."])
+    F("fig_rules", "אותו מעבר למחווה, שני כללים: המהיר מחליט ברגע ששלושה חלונות מסכימים, היציב רק בסוף הקבוצה", 15.5)
+    P("את הרשת עצמה האצנו בבחירת תצורת ההרצה: 4 ליבות בלי XNNPACK נתנו 95 מ\"ש לחלון, לעומת 112 בתצורת ברירת המחדל (ה-GPU של הטלפון "
+      "אינו תומך ברשת). המשמעות: חלון חדש כל 200 מ\"ש עובד בנוחות, אבל חלון כל 100 מ\"ש אינו אפשרי, והטלפון מפגר מההתחלה (נמדד, סעיף 6.6).")
+    H("5.5 בדיקת מגע אלקטרודות", 2, new_page=False)
+    P("ניסוי מחוות האצבעות (סעיף 6.7) הראה שהמודל למד רעשי מגע ולא פעילות שרירית. ההבחנה פשוטה: שריר מעלה כמה ערוצים יחד, ואלקטרודה "
+      "רופפת מעלה ערוץ אחד בלבד (איור 9). לכן כל חלון נבדק: ערוץ נחשב \"מאבד מגע\" אם ה-RMS שלו גדול לפחות פי 8 מהערוץ החציוני וגם מעל "
+      "500 מיקרו-וולט, או אם יש בו קפיצה מעל 20,000 מיקרו-וולט. על ההקלטות מפרויקט A הכלל מסמן חלון אחד מתוך 1,305, כך שהוא כמעט "
+      "אינו מתריע לשווא.")
+    F("fig_contact", "ערוץ 8 בחלון של הצבעה (גיא, 22 בנובמבר): פי 12 מהערוצים האחרים, מעל שני הספים", 11)
+    B(["**בזמן הקלטה:** אזהרה על המסך (\"ערוץ 8 איבד מגע: הדק את הצמיד\") כשערוץ רע ב-3 מתוך 5 החלונות האחרונים.",
+       "**באימון:** החלונות האלו לא נכנסים, והמשתמש רואה כמה חלונות הושמטו ומאילו מחוות. אם למחווה לא נשאר אף חלון טוב, האימון נעצר עם הסבר.",
+       "**במסך הבית:** פס חי לכל ערוץ, אדום כשהמגע רע, כדי לסדר את הצמיד לפני שמתחילים."])
+    H("5.6 מחוות אצבעות ושורש פרופורציונלי", 2, new_page=False)
+    B(["**הצבעה ו\"שלום\"** (POINT, PEACE) כמחוות 6 ו-7. הקלטה היא \"יד בלבד\" (5 מחוות) או \"יד ואצבעות\" (7), והמודל יודע מה הוא מכיר. "
+       "שתיהן תנוחות מוחלטות: היד מגיעה לאותה תנוחה בין אם הייתה פתוחה או סגורה.",
+       "**השורש עוקב אחרי המאמץ** (יד ישנה): בזמן סיבוב, אורך כל צעד של השורש נקבע לפי עוצמת ההתכווצות ביחס לעוצמה הרגילה של המשתמש "
+       "בהקלטות שלו. מאמץ רגיל נותן חצי מהירות, ופי 1.5 נותן סיבוב רציף. כך אפשר לסובב לאט ובעדינות, או מהר."])
+    H("5.7 שתי ידיים", 2, new_page=False)
+    P("במהלך הפרויקט קיבלנו את הגרסה החדשה של בקר היד של Haifa3D (Hand-Controller-System v2). היא עדיין לא שלמה: 4 אצבעות, אין שורש ואין "
+      "אגודל פעיל, והיא נדלקת רק על חשמל USB. גם החיבור הפוך: ביד הישנה הטלפון מתחבר ליד, ובבקר החדש היד מחפשת \"מנהל\" ומתחברת אליו, "
+      "ולכן הטלפון מתחזה למנהל. הקוד של הבקר אינו שלנו לשינוי, ולכן האפליקציה עובדת איתו כפי שהוא. היא תומכת בשתי הידיים, לפי בחירה, "
+      "וכל יד מציעה רק את מה שהיא יודעת (טבלה 4).")
+    T(["", "יד ישנה (Haifa3D v1)", "בקר חדש (v2)"],
+      [["חיבור", "הטלפון מתחבר ליד", "היד מתחברת לטלפון (הטלפון מתפקד כ\"מנהל\")"],
+       ["פקודות", "פתיחה, סגירה, שורש ימינה/שמאלה, הצבעה, שלום", "פתיחה, סגירה, הצבעה, שלום, עצירה, סגירה חלקית, כיול"],
+       ["נוסף", "שליטה חיה לכל מנוע, בונה תנועות, 12 תנועות שמורות ביד, הגדרות, סוללה", "מהירות, מיקום לכל אצבע, 8 תנועות מוגדרות"],
+       ["STOP", "חוסם את המסווג", "חוסם את המסווג ועוצר את המנועים"]],
+      "שתי הידיים באפליקציה", widths=[2.5, 6.5, 6.5])
+    P("[לאישור: שליטה בשתי הידיים מהאפליקציה טרם נבדקה במלואה בניסוי. הפקודות ליד הישנה זהות בבתים לאלו של ה-Pi (בדיקת יחידה)]")
+    R.placeholder("צילום של שתי הידיים")
+    H("5.8 האפליקציה", 2, new_page=False)
+    P("לאפליקציה שני מצבים. **המצב ההנדסי** מציג הכול: הקלטות, מודלים, פרטי הצמיד, מדידות ויומן פקודות, והוא שימש אותנו לפיתוח ולניסויים. "
+      "**מצב המשתמש** נבנה כמו אפליקציה יומיומית, לכל אדם, עם רעיון אחד בכל מסך ומילים פשוטות (איור 10):")
+    F("fig_userflow", "מבנה מצב המשתמש: מדריך, בחירת משתמש, וארבע לשוניות", 15.5)
+    B(["**מדריך** קצר בהפעלה הראשונה (חמישה מסכים: הצמיד, לימוד המחוות, הזזת היד, STOP), ובחירת משתמש שנזכרת בפעם הבאה.",
+       "**בית:** רשימת \"מוכנים?\" (צמיד עם פסי הערוצים, מחוות, יד), ואחר כך כרטיס חי: המחווה המזוהה בתוך טבעת ביטחון, וכפתור STOP גדול.",
+       "**אימון:** קליברציה יומית, בדיקה (35 שניות: ציון כולל, זמן תגובה וציון לכל מחווה), או מודל חדש. כל פעולה פותחת דף קצר שמראה "
+       "את המחוות ושואל לשם המודל. בזמן הקלטה: מסך מלא עם טבעת ספירה לאחור, המחווה הבאה, צפצוף ורטט בכל מעבר.",
+       "**יד:** בחירת יד, חיבור, ואריחים גדולים לכל תנועה שהיד יודעת. הפקדים המתקדמים מאחורי \"עוד פקדים\".",
+       "**הגדרות:** מראה (בהיר, כהה או כמו הטלפון), יציב או מהיר, סף ביטחון, צלילים ורטט, עזרה.",
+       "**מסך כבוי:** שירות רקע עם התראה (\"Yad פועל · אגרוף\") וכפתור STOP, כך שהטלפון יכול להיות בכיס והיד ממשיכה לעבוד."])
+    R.placeholder("צילומי מסך: בית (כרטיס חי), אימון (תוצאת בדיקה), הקלטה, יד, הגדרות; בהיר וכהה")
+
+    # ---- 6. experiments -----------------------------------------------------------------------
+    H("6. ניסויים ותוצאות")
+    H("6.1 שיטת הבדיקה", 2, new_page=False)
+    P("**בדיקה מודרכת** על הטלפון: המשתמש מחזיק כל מחווה 6 שניות לפי הנחיה על המסך, והטלפון מסווג בזמן אמת. חלון נספר רק אם הוא כולו "
+      "בתוך מחווה אחת ומתחיל לפחות שנייה אחרי תחילתה. **זמן תגובה** הוא הזמן מההנחיה על המסך ועד ההחלטה הנכונה הראשונה, ולכן הוא כולל גם "
+      "את זמן התגובה של האדם עצמו (כ-0.3 עד 0.5 שניות). כל בדיקה נשמרת כקובץ, וחלק מהן הורצו שוב במחשב דרך הקוד של ה-Pi: התוצאות זהות "
+      "(הפרש בהסתברויות של כ-10⁻⁵), כך שהטלפון אינו הגורם להבדלים.")
+    P("**ולידציה כנה:** בפרויקט A החלונות חולקו באקראי לאימון ולולידציה. חלונות סמוכים חופפים ב-90%, כך שבולידציה היו כמעט העתקים של "
+      "חלונות האימון, והציון יצא גבוה מדי. בפרויקט B מוציאים מהאימון סבב שלם או הקלטה שלמה, ובודקים עליו.")
+    H("6.2 המודלים מפרויקט A על נתונים חדשים", 2, new_page=False)
+    P("ביום הראשון עם הטלפון (14 בנובמבר) הרצנו בדיקה מודרכת עם המודלים מפרויקט A, בהלבשה חדשה של הצמיד (טבלה 5):")
+    T(["משתמש / מודל", "דיוק", "מנוחה", "אגרוף", "פתיחה", "ימינה", "שמאלה"],
+      [["גיא / guy", "46%", "25", "62", "88", "38", "17"], ["תומר / tomer", "74%", "96", "33", "54", "88", "100"]],
+      "המודלים מפרויקט A בבדיקה מודרכת ביום אחר (באחוזים)")
+    P("אותם נתונים, כשהורצו במחשב דרך הקוד של ה-Pi, נתנו בדיוק אותן תחזיות, ולכן הבעיה אינה בטלפון. גם סיבוב או היפוך של הצמיד אינם "
+      "מסבירים אותה. איור 11 מראה את הסיבה: אותו מודל מקבל ציון שונה מאוד לפי האופן שבו בודקים אותו.")
+    F("fig_validation", "אותו מודל, שלוש דרכי בדיקה: החלוקה האקראית של פרויקט A נותנת כ-98%, ועל נתונים חדשים הדיוק נמוך בהרבה", 12)
+    P("בתוך אותה הקלטה, כשסבב שלם מוצא מהאימון, המודלים מגיעים ל-64% עד 99%. בין ימים הם יורדים ל-46%–48%, ומחוות הפתיחה מגיעה ל-0%. "
+      "המסקנה: האות משתנה בין הלבשות של הצמיד, והמסווג צריך לראות נתונים מההלבשה הנוכחית.")
+    H("6.3 כמה שניות של נתונים חדשים מספיקות", 2, new_page=False)
+    P("אימון מחדש על הנתונים הישנים ועוד 3 שניות בלבד לכל מחווה מאותו יום החזיר את הדיוק ל-95% (גיא) ו-99% (תומר). זו הייתה המוטיבציה "
+      "לקליברציה על הטלפון. למחרת (15 בנובמבר), אחרי קליברציה של 10 שניות לכל מחווה, תומר הגיע ל-**94%** בבדיקה מודרכת נפרדת, לעומת 74% "
+      "יום קודם.")
+    P("באותו יום בדקנו במחשב על מה כדאי לאמן (איור 12): רק על ההקלטה הישנה, על ההקלטה הישנה וקליברציה, או רק על קליברציות מהיום. כל מודל "
+      "נבדק על שלוש בדיקות שנעשו לאורך 50 דקות.")
+    F("fig_calib2", "תומר, 15 בנובמבר: דיוק כל אפשרות אימון בשלוש בדיקות. השורה המודגשת: שתי קליברציות מהיום", 13)
+    P("שלושה ממצאים מהיום הזה קבעו את הכיוון של כל המשך הפרויקט:")
+    B(["**ההקלטה הישנה מפרויקט A מזיקה:** היא הורידה את הדיוק בכל שילוב, ולכן היא לא נכנסת יותר לאימון.",
+       "**האות משתנה גם בתוך שעה:** מודל מהקלטה אחת ירד מ-98% ל-68%–74% תוך 30–50 דקות, ושתי הקלטות יחד החזיקו (91%–99%). לכן אימון "
+       "על כל ההקלטות של אדם, וקליברציות קצרות שמצטברות (איור 13).",
+       "**ימינה מול שמאלה הוא הזוג החלש ביותר:** כל המודלים התקשו בו באחת הבדיקות, כלומר ההחזקה עצמה הייתה שונה."])
+    F("fig_drift", "אותו יום: מודל מהקלטה אחת מאבד דיוק תוך 30–50 דקות; שתי הקלטות יחד מחזיקות", 12)
+    H("6.4 מודל ראשון שאומן כולו על הטלפון", 2, new_page=False)
+    P("תומר הקליט שלושה סבבים (1,335 חלונות), והטלפון אימן מודל מאפס, בלי שום נתון מפרויקט A. הבדיקה המודרכת מיד אחר כך: **100%**, "
+      "120 מתוך 120 חלונות, כל מחווה 100%. הרצה חוזרת במחשב נתנה אותן הסתברויות (הפרש ≤ 1.7·10⁻⁷), כלומר האימון בטלפון נכון. "
+      "מאז, קליברציה קצרה מחזיקה את הדיוק גם שבוע אחר כך (בלשון המשתמש: \"עבד מושלם\").")
+    H("6.5 משתמשים נוספים", 2, new_page=False)
+    P("איור 14 מסכם את כל הבדיקות המודרכות לאורך הפרויקט. בכל המקרים, מודלים שאומנו על הטלפון על נתונים מאותו יום עברו בהרבה את המודלים "
+      "מפרויקט A.")
+    F("fig_accuracy", "דיוק בבדיקות מודרכות לאורך הפרויקט. אפור: מודלים מפרויקט A; ירוק: מודלים מהטלפון; אדום: אלקטרודות ללא מגע", 16)
+    B(["**גיא (6 בדצמבר):** מודל חדש, 5 מחוות, צמיד הדוק: **88%**; אחרי קליברציה ראשונה **91%**, ואחרי שנייה **94%**. לשם השוואה: 46% עם "
+       "מודל פרויקט A. בהקלטה הופיעה כמה פעמים לרגע אזהרת מגע, הצמיד הודק, ובכל אימון הושמטו כ-4 עד 20 חלונות, פחות מ-4% מהנתונים.",
+       "**משתמשת שלישית**, שאינה מהמפתחים: נוספה באפליקציה, הקליטה מודל של 5 מחוות מאפס והגיעה ל-**100%**, בלי שום שלב במחשב ובלי "
+       "הדרכה מעבר לאפליקציה. [לאישור: האם הבדיקה הייתה מיד אחרי ההקלטה או ביום אחר]"])
+    H("6.6 זמן תגובה", 2, new_page=False)
+    P("**במחשב:** הקלטות של תומר (6.7 דקות של מחוות), כל קובץ נבדק עם מודל שאומן על האחרים. \"תנועה שגויה\" היא מעבר של היד למחווה "
+      "שאינה המוחזקת וגם לא הקודמת לה. כלל ה-Pi (קבוצות של 6) נותן חציון של 1.8 שניות; הסכמה של 4 חלונות נותנת 1.4 שניות בלי שום תנועה "
+      "שגויה; כללים מהירים יותר מגיעים ל-0.7 שניות, אבל עם עד 11 תנועות שגויות בדקה (איור 15, שמאל).")
+    P("**על הטלפון:** גיא, אחרי שתי קליברציות, בלי להזיז את הצמיד בין הבדיקות (טבלה 6, איור 15 ימין).")
+    T(["מצב", "חלונות", "חלון חדש כל", "דיוק", "זמן תגובה חציוני"],
+      [["יציב", "4", "200 מ\"ש", "90%", "1.6 שנ'"], ["מהיר", "3", "200 מ\"ש", "88%", "1.4 שנ'"], ["מהיר", "3", "100 מ\"ש", "לא ניתן למדידה", "–"]],
+      "מצב יציב מול מהיר על הטלפון")
+    F("fig_latency", "זמן תגובה מול תנועות שגויות במחשב (שמאל), ועל הטלפון (ימין)", 16)
+    P("המצב המהיר חוסך 0.2 שניות במחיר שתי נקודות דיוק, ושני המצבים שמישים. ב-100 מ\"ש הטלפון מפגר מההתחלה: הרשת לבדה לוקחת כ-95 מ\"ש "
+      "לחלון, ולא נשאר זמן לשאר. ירידה מתחת לשנייה תדרוש רשת קטנה או מהירה יותר (פרק 8). חשוב לזכור שכשליש מזמן התגובה הוא של האדם עצמו.")
+    H("6.7 מחוות אצבעות והמגע של האלקטרודות", 2, new_page=False)
+    P("גיא הקליט 7 מחוות (22 בנובמבר) וקיבל 32% בבדיקה, ו-58% אחרי קליברציה. כדי להבין למה, בדקנו בתוך ההקלטה עצמה: 5 המחוות הרגילות "
+      "הגיעו ל-89%–99%, ו-7 המחוות ל-52%–64% בלבד (איור 16).")
+    F("fig_fingers", "דיוק בתוך הקלטה אחת, כשסבב שלם מוצא מהאימון: 5 מחוות מול 7", 11)
+    P("הסיבה התגלתה באות עצמו. בכל סבב של הצבעה, ערוץ 8 קרא כ-3,000 מיקרו-וולט עם קפיצות עד 52,000, וכל שאר הערוצים עלו יחד (כ-240 לעומת "
+      "50 במנוחה), כלומר אלקטרודה שאיבדה מגע והצמיד זז, ולא פעילות שרירית. במחוות \"שלום\", ערוץ 7 החמיר מסבב לסבב (54 ← 170 ← 398). "
+      "המודל למד את הרעש, שאינו חוזר בבדיקה. מכאן נולדה בדיקת המגע (סעיף 5.5), ובהקלטות של דצמבר היא אכן התריעה, הצמיד הודק, "
+      "והחלונות הרעים הושמטו. עבור מחוות אצבעות נדרש צמיד הדוק במיוחד.")
+
+    # ---- 7. update of project A's findings ----------------------------------------------------
+    H("7. עדכון ממצאי פרויקט A")
+    P("חלק מטענות דוח A לא החזיקו מול בדיקה על נתונים חדשים. אנו מציגים זאת במפורש, כי זה הממצא החשוב ביותר של פרויקט B, וכי מי שימשיך "
+      "את הפרויקט צריך לדעת זאת (טבלה 7).")
+    T(["בדוח A", "בפרויקט B", "המשמעות"],
+      [["דיוק ~98% (ולידציה)", "64%–99% בתוך הקלטה; 46%–74% ביום אחר", "החלוקה האקראית הייתה אופטימית; נדרשת קליברציה"],
+       ["מודלים עובדים גם אחרי 5 חודשים", "46% (גיא) ו-74% (תומר) ביום אחר; ירידה גם תוך שעה", "קליברציה של דקה לפני שימוש"],
+       ["אגרגציה של 8 חלונות, סף 0.6", "בקוד שהועבר: 6 חלונות, סף 0.7", "מתוקן כאן; בשימוש כיום 4 חלונות"],
+       ["אסימטריה בין צדי האמה", "ברוב המודלים: בין דגימות זמן", "המאפיין עדיין עוזר, אך לא מהסיבה שתוארה"],
+       ["הצבעה פחות אמינה", "אושר; הסיבה העיקרית: מגע אלקטרודות", "בדיקת מגע + צמיד הדוק"],
+       ["זמן תגובה 1–2 שנ'", "1.6 (יציב), 1.4 (מהיר)", "שיפור מתון; הרשת מגבילה"]],
+      "טענות דוח A מול ממצאי פרויקט B", widths=[4.2, 5.8, 5.5])
+    P("ההסבר לפער פשוט. חלונות חופפים מאותה הקלטה דומים מאוד זה לזה, ולכן חלוקה אקראית שלהם בודקת בעיקר אם המודל זוכר, ולא אם הוא מכליל. "
+      "באשר ל\"חמישה חודשים\": סביר שהמודלים נבדקו אז בתנאים קרובים לתנאי ההקלטה, ובבדיקה המודרכת בפרויקט B, בהלבשה חדשה, הם נכשלו.")
+    P("עם זאת, הרעיון המרכזי של פרויקט A החזיק היטב: רשת שאומנה מראש ומסווג אישי קטן מספיקים לדיוק גבוה, בתנאי שהמסווג מקבל נתונים "
+      "טריים. כל השיפור של פרויקט B בא מהנתונים, מאופן הבדיקה ומכלל ההחלטה, בלי לשנות את הרשת.")
+
+    # ---- 8. conclusions -----------------------------------------------------------------------
+    H("8. מסקנות והמשך פיתוח")
+    H("8.1 מסקנות", 2, new_page=False)
+    B(["**טלפון רגיל יכול להחליף את המחשב לגמרי:** אותה רשת, אותן תוצאות, ובנוסף אימון, בדיקה ושליטה במקום אחד.",
+       "**דיוק אמיתי נמדד רק על נתונים חדשים:** המדידה הכנה הורידה את הדיוק המדווח מ-98% ל-46%–74%, וקליברציה קצרה על הטלפון החזירה אותו "
+       "ל-88%–100%.",
+       "**האות משתנה** בין הלבשות ואפילו בתוך שעה, ולכן קליברציה של דקה היא חלק מהשימוש ולא תקלה.",
+       "**רוב זמן התגובה הוא כלל ההחלטה;** עם הרשת הנוכחית הגבול הוא כ-1.4 שניות.",
+       "**מגע האלקטרודות קובע יותר מהמודל,** במיוחד במחוות אצבעות, ולכן הבדיקה שלו חיונית.",
+       "**המערכת עובדת לאדם חדש** בלי מחשב ובלי מפתח, ומגיעה ל-100%."])
+    H("8.2 כיווני המשך", 2, new_page=False)
+    B(["**רשת מהירה יותר** (קטנה או מזוקקת) כדי לרדת מתחת לשנייה, תוך שמירה על הרעיון של רשת משותפת ומסווג אישי.",
+       "**ניסוי עם אנשים עם קטיעה:** האות משריר שארית שונה מאות של יד שלמה, וזו הבדיקה החשובה ביותר שנותרה.",
+       "**בדיקה מלאה עם שתי הידיים** בשימוש יומיומי, והשלמת הבקר החדש (שורש, אגודל) על ידי Haifa3D.",
+       "**מחוות אצבעות אמינות:** צמיד עם מגע טוב יותר, וזיהוי של הידרדרות הדרגתית במגע (כרגע רק קפיצות חדות מזוהות).",
+       "**אבטחה:** היד מקבלת פקודות BLE מכל מכשיר, והצמיד משתמש בסיסמת WiFi של היצרן; נדרש אימות בשני הקישורים.",
+       "**שיפורים קטנים:** סימון \"זה היה שגוי\" לאיסוף נתונים, חיבור מחדש אוטומטי ליד, ממשק בעברית."])
+
+    # ---- 9. ethics ----------------------------------------------------------------------------
+    H("9. בטיחות, פרטיות ואתיקה", new_page=False)
+    B(["**בטיחות:** סיווג שגוי מזיז יד אמיתית. לכן: STOP שחוסם מיד את המסווג (גם מההתראה, עם מסך כבוי), שליטה ידנית שתמיד זמינה, "
+       "החלטה רק מעל סף ביטחון, והיד האמיתית כבויה כברירת מחדל.",
+       "**פרטיות:** הקלטות EMG הן מידע ביומטרי אישי. הן נשמרות רק בטלפון ואינן נשלחות לשום מקום, ומודל לעולם אינו נבנה מנתונים של אדם אחר.",
+       "**סיכונים ידועים:** סיסמת ה-WiFi של הצמיד היא ברירת המחדל של היצרן, והידיים מקבלות פקודות BLE מכל מכשיר (תכונה של החומרה)."])
+
+    # ---- 10. bibliography ---------------------------------------------------------------------
+    H("10. ביבליוגרפיה")
+    B(["[1] ג. קעטבי ות. אוחיון, \"MyoHand\" (פרויקט A), דוח פרויקט, הפקולטה להנדסת חשמל ומחשבים, הטכניון. [לאישור: שנה]",
+       "[2] Haifa3D – עמותה לייצור והנגשת ידיים תותבות בהדפסת תלת-ממד. https://www.haifa3d.com",
+       "[3] Haifa3D, haifa3d-hand-app (האפליקציה ופרוטוקול היד הישנה) ו-Hand-Controller-System v2. https://github.com/Haifa3D",
+       "[4] MindRove – צמיד EMG ו-SDK. https://mindrove.com",
+       "[5] NaviFlame – ספריית קוד פתוח. https://github.com/MindRove/NaviFlame",
+       "[6] ל. אוילר ור. סביון, \"הנעת זרוע רובוטית בעזרת מערכת חישת תנועות ידיים\", פרויקט גמר, הטכניון.",
+       "[7] B. Hudgins, P. Parker, R. N. Scott, \"A new strategy for multifunction myoelectric control,\" IEEE Trans. Biomed. Eng., 1993.",
+       "[8] D. C. Liu, J. Nocedal, \"On the limited memory BFGS method for large scale optimization,\" Math. Programming, 1989.",
+       "[9] TensorFlow Lite. https://www.tensorflow.org/lite",
+       "[10] מאגר הקוד של הפרויקט (ענף phone-app, גרסה v1.0): https://github.com/guyk1000-hub/Project_Yad"])
 
 
-def page_break():
-    doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+def main():
+    ids_file = HERE / "authors_local.txt"         # ID numbers stay out of the public repo
+    ids = ids_file.read_text(encoding="utf-8").split() if ids_file.exists() else ["", ""]
+    # Pass 1 collects the headings; pass 2 writes the document with the full table of contents.
+    first = Report(); build(first, ids, [])
+    R = Report(); build(R, ids, first.headings)
+    upd = OxmlElement("w:updateFields"); upd.set(qn("w:val"), "true")
+    insert_in_order(R.doc.settings.element, upd,
+                    ["w:hdrShapeDefaults", "w:footnotePr", "w:endnotePr", "w:compat", "w:docVars", "w:rsids", "m:mathPr",
+                     "w:attachedSchema", "w:themeFontLang", "w:clrSchemeMapping", "w:doNotIncludeSubdocsInStats",
+                     "w:doNotAutoCompressPictures", "w:forceUpgrade", "w:captions", "w:readModeInkLockDown", "w:smartTagType",
+                     "w:shapeDefaults", "w:doNotEmbedSmartTags", "w:decimalSymbol", "w:listSeparator"])
+    out = sys.argv[1] if len(sys.argv) > 1 else str(HERE / "MyoHand_Project_B_report.docx")
+    R.doc.save(out)
+    print("saved", out, "·", len(R.headings), "headings ·", R.fig_no, "figures ·", R.tab_no, "tables")
 
 
-def field(p, code):
-    r = p.add_run()
-    for kind, text in (("begin", None), (None, code), ("separate", None), (None, "1"), ("end", None)):
-        if kind:
-            el = OxmlElement("w:fldChar"); el.set(qn("w:fldCharType"), kind); r._r.append(el)
-        elif text == code:
-            el = OxmlElement("w:instrText"); el.set(qn("xml:space"), "preserve"); el.text = code; r._r.append(el)
-        else:
-            el = OxmlElement("w:t"); el.text = text; r._r.append(el)
-    return r
-
-
-# Footer: "Page | n", as in report A.
-fp = sec.footer.paragraphs[0]; fp.alignment = WD_ALIGN_PARAGRAPH.LEFT
-style_run(fp.add_run("Page | "), 9); style_run(field(fp, "PAGE"), 9)
-# Word refreshes the table of contents when the file opens.
-upd = OxmlElement("w:updateFields"); upd.set(qn("w:val"), "true")
-insert_in_order(doc.settings.element, upd, ["w:hdrShapeDefaults", "w:footnotePr", "w:endnotePr", "w:compat", "w:docVars", "w:rsids",
-                                            "m:mathPr", "w:attachedSchema", "w:themeFontLang", "w:clrSchemeMapping", "w:doNotIncludeSubdocsInStats",
-                                            "w:doNotAutoCompressPictures", "w:forceUpgrade", "w:captions", "w:readModeInkLockDown", "w:smartTagType",
-                                            "w:shapeDefaults", "w:doNotEmbedSmartTags", "w:decimalSymbol", "w:listSeparator"])
-
-# ---- title page ----------------------------------------------------------------------------
-for t, s, b in [("Technion – Israel Institute of Technology", 13, False), ("Faculty of Electrical & Computer Engineering", 12, False),
-                ("Control Robotics and Machine Learning Laboratory", 12, False)]:
-    p = rtl_par(doc.add_paragraph(), WD_ALIGN_PARAGRAPH.CENTER); add_text(p, t, s, b)
-doc.add_paragraph(); doc.add_paragraph()
-p = rtl_par(doc.add_paragraph(), WD_ALIGN_PARAGRAPH.CENTER); add_text(p, "MyoHand – פרויקט B", 26, True, TEAL)
-p = rtl_par(doc.add_paragraph(), WD_ALIGN_PARAGRAPH.CENTER)
-add_text(p, "מהמעבדה לכיס: שליטה ביד תותבת באמצעות EMG, כולה על טלפון חכם", 14)
-p = rtl_par(doc.add_paragraph(), WD_ALIGN_PARAGRAPH.CENTER)
-add_text(p, "המשך לדוח פרויקט A (MyoHand). מומלץ לקרוא קודם את דוח A, אך דוח זה עומד בפני עצמו.", 10.5, color=RGBColor(0x55, 0x55, 0x55))
-p = doc.add_paragraph(); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-p.add_run().add_picture(str(FIG / "icon.png"), width=Cm(4.2))
-# ID numbers stay out of the (public) repo: one line per author in authors_local.txt (git-ignored).
-ids = (HERE / "authors_local.txt").read_text(encoding="utf-8").split() if (HERE / "authors_local.txt").exists() else ["", ""]
-for t, b in [("מגישים", True), (f"גיא קעטבי Guy Katabi {ids[0]}".strip(), False), (f"תומר אוחיון Tomer Ohayon {ids[1]}".strip(), False), ("", False),
-             ("מנחה", True), ("קובי כוחיי Koby Kohai", False), ("", False), ("[לאישור: תאריך הגשה]", False)]:
-    p = rtl_par(doc.add_paragraph(), WD_ALIGN_PARAGRAPH.CENTER); add_text(p, t, 12, b)
-page_break()
-
-# ---- table of contents ---------------------------------------------------------------------
-H("תוכן עניינים")
-p = rtl_par(doc.add_paragraph()); field(p, 'TOC \\o "1-2" \\h \\z \\u')
-P("(אם תוכן העניינים אינו מוצג: לחיצה ימנית עליו ← עדכון שדה.)", 9)
-page_break()
-
-# ---- abstract ------------------------------------------------------------------------------
-H("תקציר")
-P("בפרויקט A (MyoHand) בנינו מערכת שליטה ביד תותבת של עמותת Haifa3D באמצעות אותות EMG: צמיד MindRove על האמה, "
-  "עיבוד וסיווג על Raspberry Pi 5 באמצעות רשת עמוקה שאומנה מראש (NaviFlame) ומסווג אישי קטן, ושליחת פקודות ליד ב-Bluetooth. "
-  "בסיום פרויקט A המערכת עבדה, אך דרשה מחשב, מסך ומקלדת כדי לפעול, הגיבה בתוך 1–2 שניות, ונבדקה בעיקר על נתוני האימון עצמם.")
-P("בפרויקט B העברנו את המערכת כולה לטלפון אנדרואיד (Samsung Galaxy S23 FE), שהוא כעת המעבד היחיד: הוא קולט את הצמיד ב-WiFi, "
-  "מריץ את אותה רשת ואת אותו מסווג, ושולט ביד ב-BLE. הוכחנו שהטלפון מחשב בדיוק את מה שחישב ה-Pi (סטיות של 10⁻⁶ ואפס החלטות שונות), "
-  "ואז השתמשנו בזמינות של הטלפון כדי לבדוק את המערכת ביושר, בשימוש אמיתי, יום אחרי יום.")
-P("הבדיקות האלו שינו את התמונה: הדיוק של כ-98% שדווח בפרויקט A נמדד על חלונות כמעט זהים לחלונות האימון; על נתונים חדשים, ביום אחר, "
-  "המודלים הגיעו ל-46%–74% בלבד. בעקבות זאת פיתחנו קליברציה קצרה ואימון מלא על הטלפון עצמו (דקה עד שלוש דקות של הקלטה), "
-  "שמחזירים את הדיוק ל-88%–100% (משתמש חדש: 100% מיד אחרי ההקלטה). בנוסף: כלל החלטה מהיר יותר (תגובה של 1.4 שנ' במקום 1.6), "
-  "זיהוי אוטומטי של אלקטרודה שאיבדה מגע, תמיכה בשתי גרסאות של יד Haifa3D, מחוות אצבעות, ואפליקציה ידידותית שכל אחד יכול להפעיל, "
-  "שממשיכה לעבוד גם כשהמסך כבוי.")
-
-# ---- 1. introduction -----------------------------------------------------------------------
-H("1. מבוא והקשר לפרויקט A")
-P("דוח זה מתאר את פרויקט B, ההמשך הישיר של פרויקט A (MyoHand) [1]. הבעיה, המוטיבציה וסקירת הספרות זהות לאלו שבדוח A, ולכן "
-  "הן מובאות כאן בקצרה בלבד (פרק 2); קורא שמעוניין ברקע המלא, בסקירת הפתרונות הקיימים ובארכיטקטורת הרשת העמוקה מופנה לדוח A. "
-  "הדוח בנוי כך שגם מי שלא קרא את דוח A יוכל להבין את המערכת ואת תרומת פרויקט B.")
-P("**הבעיה בקצרה.** אדם שאיבד את ידו מתקשה בפעולות יומיומיות. תותבות פשוטות זולות אך כמעט אינן מאפשרות שליטה, ותותבות חכמות "
-  "יקרות ומורכבות. עמותת Haifa3D מייצרת ידיים רובוטיות מודפסות בתלת-ממד ללא עלות, אך השליטה בהן נעשית באפליקציה בטלפון, "
-  "כלומר ביד השנייה, מה שאינו מעשי ביומיום. MyoHand מחליף את האפליקציה בכוונת המשתמש עצמו: אותות EMG משרירי האמה "
-  "מתורגמים בזמן אמת לפקודות תנועה.")
-P("**מה פרויקט B מוסיף.** בסוף דוח A הוצעו חמישה כיווני המשך (סעיף 8.2 שם). פרויקט B יצא מהם, ובמהלך העבודה התגלו שני נושאים נוספים, "
-  "בדיקה כנה של הדיוק ונוחות שימוש למשתמש שאינו מפתח (טבלה 1).")
-T(["כיוון המשך בדוח A", "מה נעשה בפרויקט B", "פרק"],
-  [["1. הקטנת זמן התגובה", "כלל החלטה \"מהיר\" ומדידת זמן תגובה על הטלפון: 1.4 שנ' לעומת 1.6", "5.4, 6.6"],
-   ["2. הרחבת מחוות", "מחוות הצבעה ו\"שלום\" (POINT, PEACE), וזיהוי מגע אלקטרודות שהתגלה כחסם העיקרי", "5.5, 5.6, 6.7"],
-   ["3. שילוב מלא end-to-end", "אפליקציה אחת: קליטה, סיווג, אימון, בדיקה ושליטה ביד, כולל עם מסך כבוי", "5.3, 5.8"],
-   ["4. בדיקות על אוכלוסייה רחבה", "משתמשת שלישית שאינה מהמפתחים: 100%; מודלים אישיים לכל אדם", "6.5"],
-   ["5. מיניאטוריזציה", "ה-Raspberry Pi הוחלף בטלפון שהמשתמש ממילא נושא", "4, 5.1"],
-   ["(חדש) בדיקה כנה", "ולידציה על נתונים שהמודל לא ראה, ובדיקה מודרכת על הטלפון", "6.1–6.3"],
-   ["(חדש) שתי ידיים", "תמיכה ביד Haifa3D הישנה ובבקר החדש (v2), לפי בחירה", "5.7"]],
-  "טבלה 1: כיווני ההמשך מדוח A ומה נעשה בכל אחד בפרויקט B", widths=[4.5, 9, 2])
-
-# ---- 2. reminder of project A --------------------------------------------------------------
-H("2. תזכורת: המערכת בסוף פרויקט A")
-P("פרק זה מסכם את מה שבנינו בפרויקט A, ככל שנדרש כדי להבין את פרויקט B. הפירוט המלא נמצא בדוח A, פרקים 4–7.")
-H("2.1 רכיבי המערכת", 2)
-B(["**צמיד MindRove**: 8 אלקטרודות יבשות על האמה, 500 דגימות בשנייה בכל ערוץ, משדר ברשת WiFi משלו.",
-   "**Raspberry Pi 5**: קולט את הנתונים, מסנן, מחלק לחלונות, מסווג ושולח פקודה ליד.",
-   "**יד Haifa3D**: יד מודפסת עם מנועים לאצבעות ולסיבוב שורש כף היד, מקבלת פקודות ב-Bluetooth Low Energy."])
-H("2.2 שרשרת העיבוד", 2)
-P("כל דגימה עוברת שלושה מסננים (מעביר גבוהים 4.5 הרץ, מסנן 50 הרץ לרשת החשמל, מעביר נמוכים 100 הרץ). האות נחתך לחלונות של "
-  "100 דגימות (0.2 שנ'). כל חלון נכנס לרשת הקונבולוציה NaviFlame של MindRove, שאומנה מראש על 13 מחוות ונשארת קפואה, "
-  "ומשכבה פנימית שלה (dense_8) נלקח ייצוג של 1024 מספרים. אליו מצורפים שני מאפיינים פשוטים: עוצמה (mag) ואסימטריה (asym). "
-  "1026 המספרים עוברים נרמול ומסווג MLP אישי קטן (שכבות של 32 ו-16, tanh), שמאומן לכל משתמש בנפרד על הקלטה שלו (\"קליברציה\"). "
-  "ההחלטה מתקבלת אחרי מיצוע של כמה חלונות ורק מעל סף ביטחון, וזה מה שנשלח ליד. זו גישת transfer learning: "
-  "הרשת הגדולה משותפת לכולם, ורק המסווג הקטן אישי.")
-H("2.3 מה דווח בסוף פרויקט A", 2)
-B(["דיוק של כ-98% ומעלה על קבוצת הולידציה (20% מהחלונות, בחלוקה אקראית).",
-   "זמן תגובה של 1–2 שניות מהמחווה ועד תנועת היד.",
-   "מודלים שעבדו היטב גם אחרי חמישה חודשים ויותר.",
-   "חמש מחוות: מנוחה, אגרוף, פתיחה, סיבוב ימינה ושמאלה; הצבעה כאופציה פחות אמינה.",
-   "המערכת רצה על Pi עם מסך ומקלדת, ומעוכבת יחסית לריצה ב-Windows."])
-P("בפרק 7 נחזור לשלוש הטענות הראשונות: בדיקות פרויקט B הראו שחלק מהן היו אופטימיות.")
-
-# ---- 3. goals ------------------------------------------------------------------------------
-H("3. מטרות פרויקט B ודרישות")
-P("**מטרת העל:** להפוך את MyoHand ממערכת מעבדה למערכת שאדם יכול לקחת איתו: הטלפון הוא המעבד היחיד, והמשתמש יכול "
-  "להפעיל, לאמן ולבדוק אותה בעצמו, בלי מחשב ובלי מפתח לידו.")
-B(["**נכונות:** הטלפון חייב לחשב בדיוק את מה שחישב ה-Pi, לפני כל שיפור.",
-   "**אמינות אמיתית:** למדוד דיוק על נתונים חדשים, ביום אחר, ולא רק על נתוני האימון.",
-   "**התאמה אישית מהירה:** קליברציה קצרה ואימון על הטלפון, בלי מחשב.",
-   "**זמן תגובה:** לקצר את ההמתנה בלי להוסיף תנועות שגויות.",
-   "**בטיחות:** כפתור STOP שעוצר מיד, שליטה ידנית תמיד זמינה, הגנה מפני שידורים זרים.",
-   "**שימושיות:** ממשק שמבין כל אדם, ומצב הנדסי נפרד למפתחים.",
-   "**אילוצים:** הרשת העמוקה (NaviFlame) נשארת, כי היא הרעיון של הפרויקט; קושחת הידיים אינה שלנו ואינה משתנה."])
-
-# ---- 4. system -----------------------------------------------------------------------------
-H("4. המערכת החדשה")
-P("המבנה הכללי נשמר (צמיד ← עיבוד ← יד), אך יחידת העיבוד היא כעת טלפון אנדרואיד (איור 1). הבחירה באנדרואיד ולא ב-iOS נבעה "
-  "מכך של-MindRove יש ערכת פיתוח לאנדרואיד בלבד, ו-iOS מגביל עבודה ברקע עם Bluetooth ו-WiFi ומחייב חשבון מפתח בתשלום. "
-  "הקוד כתוב ב-Kotlin: ליבת העיבוד היא מודול נפרד שאינו תלוי באנדרואיד ונבדק במחשב (61 בדיקות יחידה), והאפליקציה עוטפת אותה.")
-F("fig_system", "איור 1: המערכת בפרויקט B. הטלפון מבצע את כל העיבוד, האימון והשליטה, ומדבר עם אחת משתי ידיים")
-T(["", "פרויקט A", "פרויקט B"],
-  [["יחידת עיבוד", "Raspberry Pi 5 + מסך ומקלדת", "טלפון Galaxy S23 FE"],
-   ["קליטת הצמיד", "MindRove SDK (BoardShim)", "מפענח משלנו לחבילות WUA2, עם סינון שולח"],
-   ["הרשת העמוקה", "Keras", "TFLite, אותן תוצאות (סטייה ≤ 1.1·10⁻⁶)"],
-   ["אימון המסווג", "במחשב (sklearn)", "על הטלפון (L-BFGS שכתבנו), דקות ספורות"],
-   ["כלל החלטה", "ממוצע קבוצות של חלונות", "\"יציב\" (קבוצות) או \"מהיר\" (הסכמה רצופה)"],
-   ["בדיקת דיוק", "ולידציה אקראית", "בדיקה מודרכת על הטלפון, על נתונים חדשים"],
-   ["ידיים", "Haifa3D v1", "v1 וגם הבקר החדש v2"],
-   ["ממשק", "סקריפטים", "אפליקציה למשתמש + מצב הנדסי"]],
-  "טבלה 2: פרויקט A מול פרויקט B", widths=[3.5, 5.5, 6.5])
-
-# ---- 5. implementation ---------------------------------------------------------------------
-H("5. מימוש")
-H("5.1 העברה לטלפון והוכחת התאמה", 2)
-P("לפני כל שיפור רצינו לוודא שהטלפון אינו משנה דבר. השיטה: \"וקטורים מוזהבים\". סקריפטים בפייתון מריצים את הקוד של ה-Pi עצמו "
-  "ושומרים זוגות קלט-פלט לכל שלב, ובדיקות היחידה ב-Kotlin חייבות לשחזר אותם. כדי לוודא שהבדיקות עצמן תופסות שגיאות, "
-  "שתלנו בכוונה באגים ובדקנו שהבדיקות נכשלות. המודלים לא אומנו מחדש: המסווגים יוצאו כ-JSON, והרשת הומרה ל-TFLite "
-  "(19.3MB; שכבות ההגברה של האימון אינן פעילות בזמן ריצה והוסרו).")
-T(["שלב", "טלפון מול Pi"],
-  [["מסננים", "זהים לחלוטין (הפרש 0.0)"], ["מאפיינים סקלריים", "≤ 1.5·10⁻⁷ יחסי"],
-   ["רשת CNN (TFLite מול Keras, 20,250 חלונות)", "≤ 1.1·10⁻⁶ יחסי, 0 תחזיות שונות"], ["מסווג MLP", "≤ 6.6·10⁻¹¹"],
-   ["החלטות ובתים שנשלחים ליד", "זהים"]],
-  "טבלה 3: התאמת החישוב בטלפון לחישוב ב-Pi", widths=[8, 6])
-P("גם על הטלפון עצמו רצה בדיקה עצמית בכל הפעלה (שגיאה של 8.4·10⁻⁷). הרצה חוזרת של הקלטה דרך כל השרשרת בטלפון נתנה 99.6% "
-  "חלונות נכונים, ו-100% החלטות נכונות בכל מקום שבו הוחזקה מחווה אחת.")
-H("5.2 ממצאים בדרך", 2)
-B(["**שתי גרסאות של המאפיינים הסקלריים.** אחד המודלים מפרויקט A אומן עם RMS על פני הזמן (תיקון מ-13 באפריל), והאחרים עם RMS "
-   "על פני הערוצים. הזנת הגרסה הלא נכונה הורידה את הדיוק מ-99.7% ל-86.7%. כל מודל שומר כעת איזו גרסה הוא צריך. "
-   "כתוצאה מכך, ה\"אסימטריה\" במודלים אלו מחושבת בפועל בין דגימות זמן ולא בין צדי האמה, כפי שתואר בדוח A.",
-   "**ספריית מתמטיקה שגויה במחשב הפיתוח.** OpenBLAS של numpy 1.23.5 מחזירה מכפלות מטריצה שגויות על מעבדי Intel Sapphire Rapids. "
-   "עקפנו זאת והוספנו בדיקה עצמית.",
-   "**פורמט החבילות של הצמיד.** הקושחה של הצמיד שולחת חבילות WUA2 של 216 בתים, שערכת הפיתוח של MindRove לאנדרואיד אינה מכירה. "
-   "את המבנה קראנו מספריית הפייתון של MindRove וכתבנו מפענח משלנו. הצמיד משדר למכשיר אחד בלבד, שנקבע בהדלקה.",
-   "**אבטחה.** ערכת הפיתוח מאזינה בכל ממשקי הרשת, כולל רשת סלולרית, כך ששידור מזויף יכול היה להזיז את היד. האפליקציה פותחת "
-   "את השקע בעצמה: WiFi בלבד, רק מתת-הרשת של הצמיד, ורק מהשולח הראשון."])
-H("5.3 קליברציה ואימון על הטלפון", 2)
-P("הממצא המרכזי של פרויקט B (פרק 6) הוא שמודל מאבד דיוק כשהצמיד מולבש מחדש או אפילו אחרי שעה. לכן הטלפון צריך לדעת "
-  "לאמן בעצמו, בלי מחשב:")
-B(["**הקלטה מודרכת:** המסך מבקש כל מחווה בתורה, 10 שניות כל אחת. מודל חדש: שלושה סבבים (כ-3 דקות). קליברציה מהירה: סבב אחד (כדקה).",
-   "**חלונות לאימון:** 200 מ\"ש כל 100 מ\"ש, רק כשהם כולם בתוך מחווה אחת, ומדלגים על השנייה הראשונה של כל מחווה (זמן המעבר).",
-   "**אימון:** אותו מסווג כמו בפרויקט A (32-16, tanh, רגולריזציה 0.01), באלגוריתם L-BFGS שכתבנו ב-Kotlin. 300 איטרציות; "
-   "על אותם נתונים הוא מגיע לדיוק של sklearn (93% מול 94%). המאפיינים של כל הקלטה נשמרים, כך שאימון חוזר אינו מריץ שוב את הרשת.",
-   "**שושלות מודלים:** הקלטה מלאה מתחילה מודל חדש מאותה הקלטה בלבד; קליברציה נבנית על מודל שהמשתמש בוחר (ההקלטות שלו ועוד "
-   "הקלטה אחת). לעולם לא מערבבים אנשים או קבוצות מחוות שונות. לכל מודל שם שהמשתמש בוחר, ומודלים קיימים לא נדרסים.",
-   "**ציון כן:** לפני האימון, המודל הקודם נבדק על ההקלטה החדשה, שהוא מעולם לא ראה."])
-H("5.4 כלל ההחלטה וזמן התגובה", 2)
-P("מדידה במחשב (איור 5) הראתה שרוב זמן התגובה נובע מכלל ההחלטה ולא מהרשת: ב-Pi ההחלטה התקבלה רק אחרי קבוצה שלמה של חלונות. "
-  "מאחר שהרשת העמוקה נשארת, השיפור נעשה בכלל ההחלטה:")
-B(["**יציב (Groups):** ממוצע של N חלונות, החלטה אחת לקבוצה (כמו ב-Pi; בשימוש: N=4).",
-   "**מהיר (Fast):** החלטה אחרי כל חלון, ברגע ש-3 החלונות האחרונים מסכימים, כל אחד מעל הסף. \"שומר מעבר\" מבקש חלון נוסף במעבר "
-   "ישיר בין שתי מחוות תנועה, כדי שמחווה שרק חולפת בדרך (למשל פתיחה בדרך לאגרוף) לא תזיז את היד. פקודה נשלחת רק כשההחלטה משתנה."])
-P("הרשת לוקחת כ-95 מ\"ש לחלון בטלפון (4 ליבות, ללא XNNPACK: המהירה מבין תצורות המעבד שנבדקו; ה-GPU של הטלפון אינו נתמך). "
-  "המשמעות: חלון חדש כל 200 מ\"ש עובד בנוחות, אבל חלון כל 100 מ\"ש אינו אפשרי, והטלפון מפגר מההתחלה (נמדד, סעיף 6.6).")
-H("5.5 בדיקת מגע אלקטרודות", 2)
-P("ניסוי מחוות האצבעות (סעיף 6.7) הראה שהמודל למד רעשי מגע ולא פעילות שרירית. לכן כל חלון נבדק: ערוץ נחשב \"מאבד מגע\" אם ה-RMS שלו "
-  "גדול פי 8 לפחות מהערוץ החציוני וגם מעל 500 מיקרו-וולט, או אם יש בו קפיצה מעל 20,000 מיקרו-וולט. שריר מעלה כמה ערוצים יחד; "
-  "אלקטרודה רופפת מעלה ערוץ אחד. על ההקלטות מפרויקט A הכלל מסמן 1 מתוך 1,305 חלונות. בזמן הקלטה מוצגת אזהרה (\"ערוץ 8 איבד מגע: "
-  "הדק את הצמיד\"), החלונות האלו לא נכנסים לאימון, ובמסך הבית מוצג פס חי לכל ערוץ.")
-H("5.6 מחוות אצבעות ושורש פרופורציונלי", 2)
-B(["**הצבעה ו\"שלום\"** (POINT, PEACE) כמחוות 6 ו-7. הקלטה היא \"יד בלבד\" (5) או \"יד ואצבעות\" (7), והמודל יודע מה הוא מכיר. "
-   "שתיהן תנוחות מוחלטות: היד מגיעה לאותה תנוחה מכל מצב.",
-   "**השורש עוקב אחרי המאמץ** (יד ישנה): בזמן סיבוב, אורך כל צעד של השורש נקבע לפי עוצמת ההתכווצות ביחס לעוצמה הרגילה של המשתמש: "
-   "מאמץ רגיל = חצי מהירות, פי 1.5 = סיבוב רציף."])
-H("5.7 שתי ידיים", 2)
-P("במהלך הפרויקט קיבלנו את הגרסה החדשה של בקר היד של Haifa3D (Hand-Controller-System v2). היא עדיין לא שלמה (4 אצבעות, אין שורש, "
-  "נדלקת רק על חשמל USB), והקוד שלה אינו שלנו לשינוי. האפליקציה תומכת בשתיהן, לפי בחירה, וכל יד מציעה רק את מה שהיא יודעת:")
-T(["", "יד ישנה (Haifa3D v1)", "בקר חדש (v2)"],
-  [["חיבור", "הטלפון מתחבר ליד", "היד מתחברת לטלפון (הטלפון מתפקד כ\"מנהל\")"],
-   ["פקודות", "פתיחה, סגירה, שורש ימינה/שמאלה, הצבעה, שלום", "פתיחה, סגירה, הצבעה, שלום, עצירה, סגירה חלקית, כיול"],
-   ["נוסף", "שליטה חיה לכל מנוע, בונה תנועות, 12 תנועות שמורות ביד, הגדרות, סוללה", "מהירות, מיקום לכל אצבע, 8 תנועות מוגדרות"],
-   ["STOP", "חוסם את המסווג", "חוסם את המסווג ועוצר את המנועים"]],
-  "טבלה 4: שתי הידיים באפליקציה", widths=[2.5, 6.5, 6.5])
-P("[לאישור: שליטה בשתי הידיים מהאפליקציה טרם נבדקה במלואה בניסוי. הפקודות ליד הישנה זהות בבתים לאלו של ה-Pi (בדיקת יחידה)]")
-H("5.8 האפליקציה", 2)
-P("לאפליקציה שני מצבים. **המצב ההנדסי** מציג הכול: הקלטות, מודלים, פרטי הצמיד, מדידות ויומן פקודות. **מצב המשתמש** נבנה כאפליקציה "
-  "יומיומית לכל אדם:")
-B(["מדריך קצר בהפעלה הראשונה; בחירת משתמש (נזכרת בפעם הבאה).",
-   "**בית:** רשימת \"מוכנים?\" (צמיד, מחוות, יד), ואחר כך כרטיס חי עם המחווה, רמת הביטחון וכפתור STOP גדול.",
-   "**אימון:** קליברציה יומית, בדיקה (35 שנ': ציון וזמן תגובה, ציון לכל מחווה), או מודל חדש. מסך מלא בזמן הקלטה עם ספירה לאחור, "
-   "המחווה הבאה, צפצוף ורטט בכל מעבר.",
-   "**יד:** בחירת יד, חיבור, ואריחים גדולים לכל תנועה.",
-   "**הגדרות:** מצב כהה/בהיר, יציב/מהיר, סף ביטחון.",
-   "**מסך כבוי:** שירות רקע עם התראה (\"Yad פועל · אגרוף\") וכפתור STOP, כך שהטלפון יכול להיות בכיס."])
-P("[תמונה: צילומי מסך: בית (כרטיס חי), תוצאת בדיקה, הקלטה, יד, הגדרות; מצב בהיר וכהה]")
-
-# ---- 6. experiments ------------------------------------------------------------------------
-H("6. ניסויים ותוצאות")
-H("6.1 שיטת הבדיקה", 2)
-P("**בדיקה מודרכת** על הטלפון: המשתמש מחזיק כל מחווה 6 שניות לפי הנחיה. חלון נספר רק אם הוא כולו בתוך מחווה אחת ומתחיל שנייה "
-  "אחרי תחילתה. **זמן תגובה** = מההנחיה על המסך ועד ההחלטה הנכונה הראשונה, ולכן הוא כולל גם את זמן התגובה של האדם (כ-0.3–0.5 שנ'). "
-  "כל בדיקה נשמרת כקובץ, וחלקן הורצו שוב במחשב דרך הקוד של ה-Pi: התוצאות זהות (|Δp| ≈ 10⁻⁵), כך שהטלפון אינו הגורם להבדלים.")
-P("**ולידציה כנה:** בפרויקט A החלונות חולקו באקראי לאימון ולולידציה. חלונות סמוכים חופפים ב-90%, כך שבולידציה היו כמעט העתקים "
-  "של חלונות האימון. בפרויקט B מוציאים \"סבב\" שלם או הקלטה שלמה מהאימון ובודקים עליו.")
-H("6.2 המודלים מפרויקט A על נתונים חדשים", 2)
-P("ביום הראשון עם הטלפון (14 בנובמבר) הרצנו בדיקה מודרכת עם המודלים מפרויקט A:")
-T(["משתמש / מודל", "דיוק", "מנוחה", "אגרוף", "פתיחה", "ימינה", "שמאלה"],
-  [["גיא / guy", "46%", "25", "62", "88", "38", "17"], ["תומר / tomer", "74%", "96", "33", "54", "88", "100"]],
-  "טבלה 5: המודלים מפרויקט A בבדיקה מודרכת ביום אחר (באחוזים)")
-F("fig_validation", "איור 2: אותו מודל, שלוש דרכי בדיקה. החלוקה האקראית של פרויקט A נותנת ~98%; על נתונים חדשים הדיוק נמוך בהרבה", 12)
-P("המודלים לא \"עוברים\" בין הלבשות של הצמיד: בתוך אותה הקלטה הם מגיעים ל-64%–99%, ובין ימים ל-46%–48% (מחוות הפתיחה: 0%). "
-  "סיבוב או היפוך של הצמיד אינם מסבירים זאת.")
-H("6.3 כמה שניות של נתונים חדשים מספיקות", 2)
-P("אימון מחדש על הנתונים הישנים ועוד 3 שניות לכל מחווה מהיום החזיר את הדיוק ל-95% (גיא) ו-99% (תומר). זו הייתה המוטיבציה לקליברציה "
-  "על הטלפון. בבדיקה למחרת (15 בנובמבר), אחרי קליברציה של 10 שניות לכל מחווה, תומר הגיע ל-**94%** (לעומת 74%).")
-F("fig_drift", "איור 3: באותו יום, מודל מהקלטה אחת מאבד דיוק תוך 30–50 דקות; שתי הקלטות יחד מחזיקות. הנתונים הישנים מפרויקט A פוגעים", 12)
-P("שלושה ממצאים מהיום הזה קבעו את הכיוון: (1) הנתונים הישנים מפרויקט A הורידו את הדיוק בכל שילוב, ולכן הם לא נכנסים יותר; "
-  "(2) גם בתוך שעה האות משתנה, ושתי הקלטות יחד עמידות יותר מאחת; (3) הזוג ימינה/שמאלה הוא החלש ביותר.")
-H("6.4 מודל ראשון שאומן כולו על הטלפון", 2)
-P("תומר הקליט שלושה סבבים (1,335 חלונות), והטלפון אימן מודל מאפס. הבדיקה המודרכת מיד אחר כך: **100%**, 120 מתוך 120 חלונות, "
-  "כל מחווה 100%. הרצה חוזרת במחשב נתנה אותן הסתברויות (|Δp| ≤ 1.7·10⁻⁷). מאז, קליברציה קצרה מחזיקה את הדיוק גם שבוע אחר כך "
-  "(\"עבד מושלם\").")
-H("6.5 משתמשים נוספים", 2)
-F("fig_accuracy", "איור 4: דיוק בבדיקות מודרכות לאורך הפרויקט. אפור: מודלים מפרויקט A; ירוק: מודלים מהטלפון; אדום: אלקטרודות ללא מגע", 15.5)
-B(["**גיא (6 בדצמבר):** מודל חדש, 5 מחוות, צמיד הדוק: **88%**; אחרי קליברציה ראשונה **91%**, אחרי שנייה **94%**. לשם השוואה: 46% "
-   "עם מודל פרויקט A. בהקלטה הופיעה כמה פעמים לרגע אזהרת מגע, הצמיד הודק, ובכל אימון נשמטו כ-4–20 חלונות (פחות מ-4%).",
-   "**משתמשת שלישית** (לא מהמפתחים): נוספה באפליקציה, הקליטה מודל של 5 מחוות מאפס והגיעה ל-**100%**, בלי שום שלב במחשב. "
-   "[לאישור: האם הבדיקה הייתה מיד אחרי ההקלטה או ביום אחר]"])
-H("6.6 זמן תגובה", 2)
-P("**במחשב** (הקלטות של תומר, 6.7 דקות, כל קובץ נבדק עם מודל שאומן על האחרים): כלל ה-Pi (קבוצות של 6) נותן חציון של 1.8 שנ'; "
-  "הסכמה של 4 חלונות נותנת 1.4 שנ' בלי שום תנועה שגויה; כללים מהירים יותר מגיעים ל-0.7 שנ' אבל עם עד 11 תנועות שגויות בדקה.")
-P("**על הטלפון** (גיא, אחרי שתי קליברציות, הצמיד לא הוזז):")
-T(["מצב", "חלונות", "חלון חדש כל", "דיוק", "זמן תגובה חציוני"],
-  [["יציב", "4", "200 מ\"ש", "90%", "1.6 שנ'"], ["מהיר", "3", "200 מ\"ש", "88%", "1.4 שנ'"], ["מהיר", "3", "100 מ\"ש", "לא ניתן למדידה", "–"]],
-  "טבלה 6: מצב יציב מול מהיר על הטלפון")
-F("fig_latency", "איור 5: זמן תגובה מול תנועות שגויות במחשב (שמאל), ועל הטלפון (ימין)", 15.5)
-P("המצב המהיר חוסך 0.2 שנ' במחיר 2 נקודות דיוק. ב-100 מ\"ש הטלפון מפגר מההתחלה: הרשת לבדה לוקחת כ-95 מ\"ש לחלון. ירידה מתחת "
-  "לשנייה תדרוש רשת קטנה או מהירה יותר (פרק 8).")
-H("6.7 מחוות אצבעות והמגע של האלקטרודות", 2)
-P("גיא הקליט 7 מחוות (22 בנובמבר): 32% בבדיקה, 58% אחרי קליברציה. בתוך ההקלטה עצמה, 5 המחוות הרגילות הגיעו ל-89%–99% "
-  "ו-7 המחוות ל-52%–64% בלבד (איור 6). הסיבה: בכל סבב של הצבעה ערוץ 8 קרא כ-3,000 מיקרו-וולט עם קפיצות עד 52,000, וכל שאר הערוצים "
-  "עלו יחד (כ-240 לעומת 50), כלומר אלקטרודה שאיבדה מגע ולא שריר. בשלום, ערוץ 7 החמיר מסבב לסבב (54 ← 170 ← 398). המודל למד את הרעש, "
-  "שאינו חוזר בבדיקה. מכאן נולדה בדיקת המגע (סעיף 5.5), ועבור אצבעות נדרש צמיד הדוק.")
-F("fig_fingers", "איור 6: דיוק בתוך הקלטה אחת, 5 מחוות מול 7", 11)
-
-# ---- 7. update of project A's findings ----------------------------------------------------
-H("7. עדכון ממצאי פרויקט A")
-P("חלק מטענות דוח A לא החזיקו מול בדיקה על נתונים חדשים. אנו מציגים זאת במפורש, כי זה הממצא החשוב ביותר של פרויקט B:")
-T(["בדוח A", "בפרויקט B", "המשמעות"],
-  [["דיוק ~98% (ולידציה)", "64%–99% בתוך הקלטה; 46%–74% ביום אחר", "החלוקה האקראית הייתה אופטימית; נדרשת קליברציה"],
-   ["מודלים עובדים גם אחרי 5 חודשים", "46% (גיא) ו-74% (תומר) ביום אחר; ירידה גם תוך שעה", "קליברציה של דקה לפני שימוש"],
-   ["אגרגציה של 8 חלונות, סף 0.6", "בקוד שהועבר: 6 חלונות, סף 0.7", "מתוקן כאן; בשימוש כיום 4 חלונות"],
-   ["אסימטריה בין צדי האמה", "ברוב המודלים: בין דגימות זמן", "המאפיין עדיין עוזר, אך לא מהסיבה שתוארה"],
-   ["הצבעה פחות אמינה", "אושר; הסיבה העיקרית: מגע אלקטרודות", "בדיקת מגע + צמיד הדוק"],
-   ["זמן תגובה 1–2 שנ'", "1.6 (יציב), 1.4 (מהיר)", "שיפור מתון; הרשת מגבילה"]],
-  "טבלה 7: טענות דוח A מול ממצאי פרויקט B", widths=[4.2, 5.8, 5.5])
-P("עם זאת, הרעיון המרכזי של פרויקט A החזיק: רשת שאומנה מראש ומסווג אישי קטן מספיקים לדיוק גבוה, בתנאי שהמסווג מקבל נתונים טריים.")
-
-# ---- 8. conclusions ------------------------------------------------------------------------
-H("8. מסקנות והמשך פיתוח")
-H("8.1 מסקנות", 2)
-B(["טלפון רגיל יכול להחליף את המחשב לגמרי: אותה רשת, אותן תוצאות, ובנוסף אימון, בדיקה ושליטה במקום אחד.",
-   "דיוק אמיתי נמדד רק על נתונים חדשים. המדידה הכנה הורידה את הדיוק המדווח מ-98% ל-46%–74%, וקליברציה קצרה על הטלפון החזירה אותו ל-88%–100%.",
-   "האות משתנה בין הלבשות ואפילו בתוך שעה, ולכן קליברציה של דקה היא חלק מהשימוש ולא תקלה.",
-   "רוב זמן התגובה הוא כלל ההחלטה; עם הרשת הנוכחית הגבול הוא כ-1.4 שנ'.",
-   "מגע האלקטרודות קובע הרבה יותר מהמודל, במיוחד במחוות אצבעות.",
-   "המערכת עובדת למשתמשת חדשה בלי מחשב ובלי מפתח, ומגיעה ל-100%."])
-H("8.2 כיווני המשך", 2)
-B(["**רשת מהירה יותר** (או מזוקקת) כדי לרדת מתחת לשנייה, תוך שמירה על הרעיון של רשת משותפת ומסווג אישי.",
-   "**ניסוי עם אנשים עם קטיעה**: האות משריר שארית שונה, וזו הבדיקה החשובה ביותר שנותרה.",
-   "**בדיקה מלאה עם שתי הידיים** בשימוש יומיומי, והשלמת הבקר החדש (שורש, אגודל) על ידי Haifa3D.",
-   "**מחוות אצבעות אמינות**: צמיד עם מגע טוב יותר, וזיהוי של הידרדרות הדרגתית במגע (כרגע רק קפיצות חדות מזוהות).",
-   "**אבטחה**: היד מקבלת פקודות BLE מכל מכשיר, והצמיד משתמש בסיסמת WiFi ברירת מחדל; נדרש אימות.",
-   "**שיפורים קטנים**: סימון \"זה היה שגוי\" לאיסוף נתונים, חיבור מחדש אוטומטי ליד, ממשק בעברית."])
-
-# ---- 9. ethics -----------------------------------------------------------------------------
-H("9. בטיחות, פרטיות ואתיקה")
-B(["**בטיחות:** סיווג שגוי מזיז יד. לכן: STOP שחוסם מיד את המסווג (גם מההתראה, עם מסך כבוי), שליטה ידנית תמיד זמינה, "
-   "החלטה רק מעל סף ביטחון, והיד האמיתית כבויה כברירת מחדל.",
-   "**פרטיות:** הקלטות EMG הן מידע ביומטרי אישי. הן נשמרות רק בטלפון ואינן נשלחות לשום מקום; מודל לעולם אינו נבנה מנתונים של אדם אחר.",
-   "**סיכונים ידועים:** סיסמת ה-WiFi של הצמיד היא ברירת המחדל של היצרן, והידיים מקבלות פקודות BLE מכל מכשיר (תכונה של החומרה)."])
-
-# ---- 10. bibliography ----------------------------------------------------------------------
-H("10. ביבליוגרפיה")
-B(["[1] ג. קעטבי ות. אוחיון, \"MyoHand\" (פרויקט A), דוח פרויקט, הפקולטה להנדסת חשמל ומחשבים, הטכניון. [לאישור: שנה]",
-   "[2] Haifa3D – עמותה לייצור והנגשת ידיים תותבות בהדפסת תלת-ממד. https://www.haifa3d.com",
-   "[3] Haifa3D, Hand-Controller-System v2 ו-haifa3d-hand-app (פרוטוקול היד הישנה).",
-   "[4] MindRove – צמיד EMG ו-SDK. https://mindrove.com",
-   "[5] NaviFlame – ספריית קוד פתוח. https://github.com/MindRove/NaviFlame",
-   "[6] ל. אוילר ור. סביון, \"הנעת זרוע רובוטית בעזרת מערכת חישת תנועות ידיים\", פרויקט גמר, הטכניון.",
-   "[7] B. Hudgins, P. Parker, R. N. Scott, \"A new strategy for multifunction myoelectric control,\" IEEE Trans. Biomed. Eng., 1993.",
-   "[8] D. C. Liu, J. Nocedal, \"On the limited memory BFGS method for large scale optimization,\" Math. Programming, 1989.",
-   "[9] TensorFlow Lite. https://www.tensorflow.org/lite",
-   "[10] מאגר הקוד של הפרויקט (ענף phone-app, גרסה v1.0): https://github.com/guyk1000-hub/Project_Yad"])
-
-out = sys.argv[1] if len(sys.argv) > 1 else str(HERE / "MyoHand_Project_B_report.docx")
-doc.save(out)
-print("saved", out)
+main()

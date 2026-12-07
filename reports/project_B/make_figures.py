@@ -112,3 +112,117 @@ ax.set_xticks(x, ["take 1 held out", "take 2", "take 3"]); ax.set_ylim(0, 105); 
 ax.legend(fontsize=8, frameon=False); ax.set_title("Guy, 22 Nov: the band lost contact in the finger gestures", fontsize=9.5)
 save(fig, "fig_fingers")
 print("ok")
+
+# ---- figures added for draft 2 ---------------------------------------------------------------
+import struct
+import numpy as np
+from pathlib import Path
+REPO = Path(__file__).resolve().parents[2]
+
+# 7. The gestures (the authors' own photos from training_data/gestures_tomer)
+# g6.PNG is a thumbs-up, not our PEACE (index + middle finger): no photo of PEACE yet.
+names = ["REST", "CLOSE (fist)", "OPEN", "RIGHT (wrist)", "LEFT (wrist)", "POINT"]
+files = ["g0.png", "g1.png", "g2.png", "g3.png", "g4.png", "g5.PNG"]
+fig, axs = plt.subplots(1, 6, figsize=(11, 2.8))
+for ax, n, f in zip(axs, names, files):
+    img = plt.imread(REPO / "training_data/gestures_tomer" / f)
+    h, w = img.shape[:2]; s = min(h, w)                      # centre square crop
+    ax.imshow(img[(h - s) // 2:(h + s) // 2, (w - s) // 2:(w + s) // 2]); ax.axis("off")
+    ax.set_title(n, fontsize=9, color=TEAL if n != "POINT" else AMBER)
+save(fig, "fig_gestures")
+
+# 8. The armband on the arm (photo from assets/)
+img = plt.imread(REPO / "assets/ARB_position.jpg")
+fig, ax = plt.subplots(figsize=(3.6, 3.8)); ax.imshow(img); ax.axis("off"); save(fig, "fig_armband")
+
+# 9. Real filtered EMG, one window per gesture (Project A's recording 'tomer', bundled in the app)
+b = (REPO / "files_for_phone/models/replay_tomer.bin").read_bytes()
+n, ch, ln = struct.unpack_from("<iii", b, 8)
+labels = np.frombuffer(b, "<i4", n, 20)
+wins = np.frombuffer(b, "<f4", n * ch * ln, 20 + 4 * n).reshape(n, ch, ln)
+fig, axs = plt.subplots(1, 5, figsize=(11, 3.2), sharey=True)
+for g, ax in enumerate(axs):
+    idx = np.where(labels == g)[0]; w = wins[idx[len(idx) // 2]]
+    for c in range(8):
+        ax.plot(np.arange(ln) * 2, w[c] / 60 + c, color=TEAL if c % 2 == 0 else "#4A635F", lw=0.8)
+    ax.set_title(names[g], fontsize=9); ax.set_xlabel("ms"); ax.set_yticks(range(8), [f"ch {c+1}" for c in range(8)])
+axs[0].set_ylabel("channel (scaled)")
+save(fig, "fig_emg")
+
+# 10. Groups vs Fast on one gesture change (illustration with a simple probability trace)
+t = np.arange(0, 3.0, 0.2)
+p_close = np.clip((t - 0.6) / 0.6, 0, 1) * 0.92 + 0.04
+fig, ax = plt.subplots(figsize=(8.2, 2.7))
+ax.step(t, p_close, where="post", color=TEAL, lw=2, label="P(CLOSE) per 200 ms window")
+ax.axhline(0.7, color=GREY, ls="--", lw=1); ax.text(2.85, 0.72, "threshold", fontsize=8, color=GREY, ha="right")
+ax.axvline(0.4, color="#333", lw=1); ax.text(0.42, 1.02, "cue: make a fist", fontsize=8)
+for k in range(0, 16, 4): ax.axvspan(k * 0.2, k * 0.2 + 0.8, color=GREY, alpha=0.06 if (k // 4) % 2 else 0.14)
+ax.annotate("Steady: decides at the end\nof the group (avg ≥ 0.7)", (2.4, 0.95), (2.35, 0.25), fontsize=8, arrowprops=dict(arrowstyle="->"))
+ax.annotate("Fast: 3 windows\nin a row ≥ 0.7", (1.8, 0.95), (1.3, 0.3), fontsize=8, arrowprops=dict(arrowstyle="->", color=RED), color=RED)
+ax.set_xlabel("time (s)"); ax.set_ylabel("probability"); ax.set_ylim(0, 1.12); ax.legend(fontsize=8, frameon=False, loc="lower right")
+save(fig, "fig_rules")
+
+# 11. Contact check: per-channel RMS in one of Guy's POINT windows (levels from REPORT_NOTES E-fingers)
+rms = [240, 230, 250, 245, 235, 240, 250, 3000]
+fig, ax = plt.subplots(figsize=(6.2, 2.9))
+ax.bar(range(1, 9), rms, color=[TEAL] * 7 + [RED]); ax.set_yscale("log"); ax.set_ylim(20, 10000)
+med = 242.5
+ax.axhline(8 * med, color=AMBER, ls="--", lw=1.2); ax.text(0.6, 8 * med * 1.12, "8 × median channel", fontsize=8, color=AMBER)
+ax.axhline(500, color=GREY, ls=":", lw=1.2); ax.text(0.6, 530, "500 µV floor", fontsize=8, color=GREY)
+ax.set_xticks(range(1, 9), [f"ch {c}" for c in range(1, 9)]); ax.set_ylabel("RMS (µV, log)")
+ax.set_title("A loose electrode: one channel far above the others", fontsize=9.5)
+save(fig, "fig_contact")
+
+# 12. Model lineages
+fig, ax = plt.subplots(figsize=(8.6, 2.9)); ax.set_xlim(0, 10); ax.set_ylim(0, 3.2); ax.axis("off")
+box(ax, 0.1, 2.0, 1.9, 0.8, "Full recording\n3 rounds, 3 min", fc=MINT, fs=8)
+box(ax, 2.6, 2.0, 1.9, 0.8, "Model 'morning'\n= recording 1", fs=8)
+box(ax, 2.6, 0.5, 1.9, 0.8, "Calibration\n1 round, 1 min", fc=MINT, fs=8)
+box(ax, 5.1, 2.0, 2.1, 0.8, "Model 'morning2'\n= recording 1 + calib.", fs=8)
+box(ax, 5.1, 0.5, 2.1, 0.8, "Calibration 2", fc=MINT, fs=8)
+box(ax, 7.8, 2.0, 2.1, 0.8, "Model 'morning3'\n= rec. 1 + calib. 1 + 2", fs=8)
+arrow(ax, 2.0, 2.4, 2.6, 2.4); arrow(ax, 4.5, 2.4, 5.1, 2.4); arrow(ax, 4.5, 0.9, 5.1, 2.2)
+arrow(ax, 7.2, 2.4, 7.8, 2.4); arrow(ax, 7.2, 0.9, 7.8, 2.2)
+ax.text(5, 0.05, "One person, one gesture set per lineage. Older models stay; each new one gets a name.", ha="center", fontsize=8, color="#333")
+save(fig, "fig_lineage")
+
+# 13. The user view: flow
+fig, ax = plt.subplots(figsize=(9.2, 2.6)); ax.set_xlim(0, 10); ax.set_ylim(0, 2.6); ax.axis("off")
+box(ax, 0.1, 0.9, 1.5, 0.8, "Guide\n(first start)", fc=MINT, fs=8)
+box(ax, 2.0, 0.9, 1.5, 0.8, "Who is using\nthe hand?", fc=MINT, fs=8)
+for i, (t_, d) in enumerate([("Home", "get ready, live\ngesture, STOP"), ("Train", "calibrate, check,\nnew model"),
+                              ("Hand", "connect,\nmove tiles"), ("Settings", "theme, response,\nhelp")]):
+    box(ax, 4.0 + i * 1.5, 0.75, 1.35, 1.1, f"{t_}\n{d}", fs=7.5)
+arrow(ax, 1.6, 1.3, 2.0, 1.3); arrow(ax, 3.5, 1.3, 4.0, 1.3)
+ax.text(7.0, 2.1, "four tabs (bottom navigation)", ha="center", fontsize=8.5, color=TEAL)
+save(fig, "fig_userflow")
+
+# 14. Porting check (golden vectors)
+fig, ax = plt.subplots(figsize=(8.6, 2.4)); ax.set_xlim(0, 10); ax.set_ylim(0, 2.4); ax.axis("off")
+box(ax, 0.1, 0.8, 2.2, 0.9, "Pi's own Python code\n(filters, CNN, MLP, rule)", fs=8)
+box(ax, 3.0, 0.8, 1.9, 0.9, "Golden vectors\ninput → output", fc=MINT, fs=8)
+box(ax, 5.6, 0.8, 2.0, 0.9, "Kotlin unit tests\nmust reproduce them", fs=8)
+box(ax, 8.2, 0.8, 1.7, 0.9, "Planted bugs\nmust fail the tests", fc="#FFE8C2", ec=AMBER, fs=8)
+arrow(ax, 2.3, 1.25, 3.0, 1.25); arrow(ax, 4.9, 1.25, 5.6, 1.25); arrow(ax, 7.6, 1.25, 8.2, 1.25)
+save(fig, "fig_golden")
+
+# 15. E-calib2 as a heat map
+rows = ["Old PC recording only", "Old + calib 17:12", "Calib 17:12 only", "Old + calib 17:49", "Calib 17:49 only",
+        "Calib 17:12 + 17:49", "Old + both calibs"]
+vals = np.array([[55, 49, 52], [94, 61, 55], [98, 68, 74], [78, 88, 95], [80, 92, 99], [99, 91, 98], [97, 89, 93]])
+fig, ax = plt.subplots(figsize=(6.2, 3.3))
+im = ax.imshow(vals, cmap="RdYlGn", vmin=40, vmax=100, aspect="auto")
+for i in range(vals.shape[0]):
+    for j in range(3): ax.text(j, i, f"{vals[i, j]}%", ha="center", va="center", fontsize=8.5, fontweight="bold" if i == 5 else "normal")
+ax.set_xticks(range(3), ["check 17:18", "check 18:02", "check 18:05"]); ax.set_yticks(range(len(rows)), rows, fontsize=8)
+ax.set_title("Tomer, 15 Nov: what to train on (accuracy per check)", fontsize=9.5)
+ax.spines[:].set_visible(False)
+save(fig, "fig_calib2")
+
+# 16. Haifa3D's own app (motivation): public repo haifa3d-hand-app/doc
+try:
+    img = plt.imread(Path.home() / "ext/haifa3d/haifa3d-hand-app/doc/screenshot_livecontrol.png")
+    fig, ax = plt.subplots(figsize=(2.6, 4.4)); ax.imshow(img); ax.axis("off"); save(fig, "fig_haifa_app")
+except FileNotFoundError:
+    pass
+print("ok2")
