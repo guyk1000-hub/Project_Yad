@@ -25,7 +25,7 @@
 | Training | On a PC | On the phone: a 3-minute recording, then 1-minute calibrations |
 | Accuracy on new data | 46–74% on a later day (98% on a random split) | **88–100%** after recording or calibration |
 | Reaction time | 1–2 s | 1.4 s (Fast) / 1.6 s (Steady) |
-| Hands | Haifa3D v1 | Haifa3D v1 and the new controller v2 |
+| Hands | Haifa3D v1 | Haifa3D v1 + the new controller v2 |
 | Who can use it | The developers | Anyone: guided app, light/dark, works with the screen off |
 | Report | Project A report (MyoHand) | [`reports/project_B/`](reports/project_B) (Hebrew; continues report A) |
 
